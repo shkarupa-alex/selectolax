@@ -51,6 +51,8 @@ cdef class LexborHTMLParser:
         self._selector = None
         self.__css_initialized = False
         self._screen_size = screen_size
+        self._raw_styles_cache_map = {}
+        self._eval_styles_cache_map = {}
         self._new_html_document()
         bytes_html, html_len = preprocess_input(html)
         self._parse_html(bytes_html, html_len)
@@ -690,6 +692,8 @@ cdef class LexborHTMLParser:
         obj._selector = None
         obj.__css_initialized = False
         obj._screen_size = 1024
+        obj._raw_styles_cache_map = {}
+        obj._eval_styles_cache_map = {}
         return obj
 
     def clone(self):

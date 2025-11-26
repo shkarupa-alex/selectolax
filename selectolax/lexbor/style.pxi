@@ -1121,43 +1121,61 @@ def _get_raw_styles(LexborNode node):
     
     CSS shorthand properties (padding, margin, border, etc.) are expanded
     to their individual longhand properties.
+    
+    Uses parser-level caching keyed by node memory address for optimal
+    performance when accessing styles of multiple nodes sharing ancestors.
     """
+    cdef size_t node_id
+    cdef size_t parent_id
+    cdef dict cache_map
+    cdef lxb_dom_node_t *parent_ptr
+    
     if node.node == NULL:
         return {}
 
     if node.node.type != LXB_DOM_NODE_TYPE_ELEMENT:
         return {}
 
-    # Check cache
-    if node._raw_styles_cache is not None:
-        return node._raw_styles_cache.copy()
+    # Check parser-level cache using node memory address as key
+    node_id = <size_t>node.node
+    cache_map = node.parser._raw_styles_cache_map
+    
+    if node_id in cache_map:
+        return cache_map[node_id].copy()
 
     # Initialize CSS on the parser if not already done
     node.parser._init_css()
 
-    # Collect ancestors
-    cdef list ancestors = []
-    cdef lxb_dom_node_t *current = node.node.parent
-    
-    while current != NULL and current.type == LXB_DOM_NODE_TYPE_ELEMENT:
-        ancestor_node = LexborNode()
-        ancestor_node.node = current
-        ancestor_node.parser = node.parser
-        ancestors.append(ancestor_node)
-        current = current.parent
-
     # Get own styles and expand shorthands
     result = _expand_shorthand_properties(_get_element_own_styles(node))
 
-    # Build inherited styles (also expanded)
+    # Build inherited styles by checking parent's cached raw_styles
+    # This is efficient because if parent was already computed, we get all
+    # inherited properties in one lookup instead of walking the whole tree
     inherited = {}
-    for ancestor in reversed(ancestors):
-        ancestor_styles = _expand_shorthand_properties(_get_element_own_styles(ancestor))
-        for prop_name, prop_value in ancestor_styles.items():
-            if prop_name in _INHERITED_PROPERTIES:
-                inherited[prop_name] = prop_value
+    parent_ptr = node.node.parent
+    
+    if parent_ptr != NULL and parent_ptr.type == LXB_DOM_NODE_TYPE_ELEMENT:
+        parent_id = <size_t>parent_ptr
+        
+        if parent_id in cache_map:
+            # Parent is cached - extract inherited properties directly
+            parent_styles = cache_map[parent_id]
+            for prop_name, prop_value in parent_styles.items():
+                if prop_name in _INHERITED_PROPERTIES:
+                    inherited[prop_name] = prop_value
+        else:
+            # Parent not cached - recursively compute parent's styles first
+            # This builds the cache from the root down
+            parent_node = LexborNode()
+            parent_node.node = parent_ptr
+            parent_node.parser = node.parser
+            parent_styles = _get_raw_styles(parent_node)
+            for prop_name, prop_value in parent_styles.items():
+                if prop_name in _INHERITED_PROPERTIES:
+                    inherited[prop_name] = prop_value
 
-    # Merge
+    # Merge own styles with inherited
     final_result = {}
     for prop_name, prop_value in result.items():
         if prop_value == 'inherit':
@@ -1170,25 +1188,35 @@ def _get_raw_styles(LexborNode node):
         if prop_name not in final_result:
             final_result[prop_name] = prop_value
 
-    # Cache
-    node._raw_styles_cache = final_result.copy()
+    # Cache at parser level
+    cache_map[node_id] = final_result.copy()
 
     return final_result
 
 
 def _get_eval_styles(LexborNode node):
-    """Get normalized/evaluated CSS styles for a node."""
+    """Get normalized/evaluated CSS styles for a node.
+    
+    Uses parser-level caching keyed by node memory address for optimal
+    performance when accessing styles of multiple nodes.
+    """
+    cdef size_t node_id
+    cdef dict cache_map
+    
     if node.node == NULL:
         return {}
 
     if node.node.type != LXB_DOM_NODE_TYPE_ELEMENT:
         return {}
 
-    # Check cache
-    if node._eval_styles_cache is not None:
-        return node._eval_styles_cache.copy()
+    # Check parser-level cache using node memory address as key
+    node_id = <size_t>node.node
+    cache_map = node.parser._eval_styles_cache_map
+    
+    if node_id in cache_map:
+        return cache_map[node_id].copy()
 
-    # Get raw styles first
+    # Get raw styles first (this also uses parser-level caching)
     raw_styles = _get_raw_styles(node)
     
     # Get viewport width from parser
@@ -1209,7 +1237,7 @@ def _get_eval_styles(LexborNode node):
             prop_name, prop_value, viewport_width, base_font_size
         )
 
-    # Cache
-    node._eval_styles_cache = normalized_result.copy()
+    # Cache at parser level
+    cache_map[node_id] = normalized_result.copy()
 
     return normalized_result

@@ -275,6 +275,9 @@ cdef class LexborHTMLParser:
     cdef object cached_script_texts
     cdef object cached_script_srcs
     cdef int _init_css(self) except -1
+    # Parser-level style caches keyed by node memory address
+    cdef dict _raw_styles_cache_map
+    cdef dict _eval_styles_cache_map
 
     @staticmethod
     cdef LexborHTMLParser from_document(lxb_html_document_t * document, bytes raw_html)
