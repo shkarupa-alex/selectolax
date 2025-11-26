@@ -9,6 +9,7 @@ include "lexbor/node.pxi"
 include "lexbor/selection.pxi"
 include "lexbor/util.pxi"
 include "lexbor/node_remove.pxi"
+include "lexbor/style.pxi"
 
 # We don't inherit from HTMLParser here, because it also includes all the C code from Modest.
 
@@ -44,6 +45,7 @@ cdef class LexborHTMLParser:
         cdef object bytes_html
         self._is_fragment = is_fragment
         self._selector = None
+        self._css_initialized = False
         self._new_html_document()
         bytes_html, html_len = preprocess_input(html)
         self._parse_html(bytes_html, html_len)
@@ -184,7 +186,70 @@ cdef class LexborHTMLParser:
         freed.
         """
         if self.document != NULL:
+            if self._css_initialized:
+                lxb_html_document_css_destroy(self.document)
             lxb_html_document_destroy(self.document)
+
+    cdef int _init_css(self) except -1:
+        """Initialize CSS support for the document.
+
+        This method is called lazily when the first style property is accessed.
+        It parses all <style> elements in the document and builds the CSSOM.
+
+        Returns
+        -------
+        int
+            0 on success, -1 on failure.
+        """
+        cdef lxb_status_t status
+        cdef lxb_dom_collection_t* collection = NULL
+        cdef lxb_html_style_element_t* style_element
+        cdef lxb_css_stylesheet_t* stylesheet
+        cdef size_t i
+        cdef char* style_tag = "style"
+
+        if self._css_initialized:
+            return 0
+
+        if self.document == NULL:
+            return -1
+
+        # Initialize CSS support
+        status = lxb_html_document_css_init(self.document, True)
+        if status != LXB_STATUS_OK:
+            PyErr_SetObject(SelectolaxError, "Failed to initialize CSS support.")
+            return -1
+
+        # Find and process all <style> elements
+        collection = lxb_dom_collection_make(&self.document.dom_document, 16)
+        if collection == NULL:
+            self._css_initialized = True
+            return 0
+
+        status = lxb_dom_elements_by_tag_name(
+            <lxb_dom_element_t *> self.document,
+            collection,
+            <lxb_char_t *> style_tag,
+            5  # length of "style"
+        )
+
+        if status == LXB_STATUS_OK:
+            for i in range(lxb_dom_collection_length_noi(collection)):
+                style_element = <lxb_html_style_element_t *> lxb_dom_collection_element_noi(collection, i)
+
+                # Parse the <style> element's CSS content
+                status = lxb_html_style_element_parse(style_element)
+                if status == LXB_STATUS_OK:
+                    stylesheet = get_style_element_stylesheet(style_element)
+                    if stylesheet != NULL:
+                        # Add stylesheet to document and apply it
+                        lxb_html_document_stylesheet_add(self.document, stylesheet)
+                        lxb_dom_document_stylesheet_apply(&self.document.dom_document, stylesheet)
+
+        lxb_dom_collection_destroy(collection, <bint> True)
+
+        self._css_initialized = True
+        return 0
 
     def __repr__(self):
         """Return a concise representation of the parsed document.
@@ -575,6 +640,7 @@ cdef class LexborHTMLParser:
         obj.cached_script_texts = None
         obj.cached_script_srcs = None
         obj._selector = None
+        obj._css_initialized = False
         return obj
 
     def clone(self):

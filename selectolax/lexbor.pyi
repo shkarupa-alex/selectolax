@@ -788,6 +788,42 @@ class LexborNode:
         """
         ...
 
+    @property
+    def styles(self) -> dict[str, str]:
+        """Get computed CSS styles for this node.
+
+        This property returns a dictionary of all CSS properties that apply to this node,
+        taking into account cascade order and specificity. The CSSOM is built lazily
+        on first access.
+
+        Inline styles (from the ``style`` attribute) and styles from ``<style>`` elements
+        are all considered during cascade resolution.
+
+        Returns
+        -------
+        dict
+            A dictionary mapping CSS property names (str) to their computed values (str).
+            Returns an empty dictionary for non-element nodes.
+
+        Examples
+        --------
+
+        >>> html = '''
+        ... <style>
+        ...     .abc {background: black}
+        ...     div {background: white; width: 5pt; height: 200px !important}
+        ... </style>
+        ... <div style='padding: 10px;'>
+        ...     <div class="abc"></div>
+        ... </div>
+        ... '''
+        >>> tree = LexborHTMLParser(html)
+        >>> node = tree.css_first("div.abc")
+        >>> node.styles
+        {'background': 'black', 'width': '5pt', 'height': '200px'}
+        """
+        ...
+
 class LexborHTMLParser:
     """The lexbor HTML parser.
 

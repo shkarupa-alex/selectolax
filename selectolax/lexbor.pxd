@@ -262,6 +262,7 @@ cdef class LexborCSSSelector:
 cdef class LexborHTMLParser:
     cdef lxb_html_document_t *document
     cdef bint _is_fragment
+    cdef bint _css_initialized
     cdef public bytes raw_html
     cdef LexborCSSSelector _selector
     cdef inline void _new_html_document(self)
@@ -270,6 +271,7 @@ cdef class LexborHTMLParser:
     cdef int _parse_html(self, char *html, size_t html_len) except -1
     cdef object cached_script_texts
     cdef object cached_script_srcs
+    cdef int _init_css(self) except -1
 
     @staticmethod
     cdef LexborHTMLParser from_document(lxb_html_document_t * document, bytes raw_html)
@@ -597,3 +599,107 @@ cdef extern from "lexbor/selectors/selectors.h" nogil:
     lxb_selectors_t * lxb_selectors_destroy(lxb_selectors_t *selectors, bint self_destroy)
     lxb_status_t lxb_selectors_find(lxb_selectors_t *selectors, lxb_dom_node_t *root,
                                     lxb_css_selector_list_t *list, lxb_selectors_cb_f cb, void *ctx)
+
+
+# Serialize callback type (must be declared before functions that use it)
+cdef extern from "lexbor/core/serialize.h" nogil:
+    ctypedef lxb_status_t (*lexbor_serialize_cb_f)(const lxb_char_t *data, size_t len, void *ctx)
+
+
+# CSS Rule declarations
+cdef extern from "lexbor/css/rule.h" nogil:
+    ctypedef struct lxb_css_rule_t:
+        pass
+
+    ctypedef struct lxb_css_rule_style_t:
+        lxb_css_rule_t rule
+        lxb_css_selector_list_t *selector
+        lxb_css_rule_declaration_list_t *declarations
+
+    ctypedef struct lxb_css_rule_declaration_list_t:
+        lxb_css_rule_t rule
+        lxb_css_rule_t *first
+        lxb_css_rule_t *last
+        size_t count
+
+    ctypedef struct lxb_css_rule_declaration_t:
+        lxb_css_rule_t rule
+        uintptr_t type
+        bint important
+
+    lxb_status_t lxb_css_rule_serialize(const lxb_css_rule_t *rule,
+                                        lexbor_serialize_cb_f cb, void *ctx)
+    lxb_status_t lxb_css_rule_declaration_serialize(const lxb_css_rule_declaration_t *declaration,
+                                                    lexbor_serialize_cb_f cb, void *ctx)
+    lxb_status_t lxb_css_rule_declaration_serialize_name(const lxb_css_rule_declaration_t *declr,
+                                                         lexbor_serialize_cb_f cb, void *ctx)
+
+
+# CSS Stylesheet
+cdef extern from "lexbor/css/stylesheet.h" nogil:
+    ctypedef struct lxb_css_stylesheet_t:
+        pass
+
+    lxb_css_stylesheet_t * lxb_css_stylesheet_parse(lxb_css_parser_t *parser,
+                                                    const lxb_char_t *data, size_t length)
+    lxb_css_stylesheet_t * lxb_css_stylesheet_destroy(lxb_css_stylesheet_t *sst, bint self_destroy)
+
+
+# HTML style element interface
+cdef extern from "lexbor/html/interfaces/style_element.h" nogil:
+    ctypedef struct lxb_html_style_element_t:
+        pass
+
+    lxb_status_t lxb_html_style_element_parse(lxb_html_style_element_t *element)
+
+# Helper to access stylesheet from style element (using inline C)
+cdef extern from *:
+    """
+    #include "lexbor/html/interfaces/style_element.h"
+    static inline lxb_css_stylesheet_t* get_style_element_stylesheet(lxb_html_style_element_t *el) {
+        return (lxb_css_stylesheet_t*) el->stylesheet;
+    }
+    """
+    lxb_css_stylesheet_t* get_style_element_stylesheet(lxb_html_style_element_t *el) nogil
+
+
+# Style module - includes all CSSOM functions
+cdef extern from "lexbor/style/style.h" nogil:
+    ctypedef struct lxb_style_node_t:
+        pass
+
+    ctypedef enum lxb_dom_element_style_opt_t:
+        LXB_DOM_ELEMENT_STYLE_OPT_UNDEF = 0x00
+
+    # DOM element style functions
+    const lxb_css_rule_declaration_t * lxb_dom_element_style_by_name(const lxb_dom_element_t *element,
+                                                                      const lxb_char_t *name, size_t size)
+    const lxb_css_rule_declaration_t * lxb_dom_element_style_by_id(const lxb_dom_element_t *element, uintptr_t id)
+    lxb_status_t lxb_dom_element_style_serialize_str(lxb_dom_element_t *element,
+                                                     lexbor_str_t *str,
+                                                     lxb_dom_element_style_opt_t opt)
+    lxb_status_t lxb_dom_element_style_attach_exists(lxb_dom_element_t *element)
+    lxb_status_t lxb_dom_element_style_parse(lxb_dom_element_t *element,
+                                             const lxb_char_t *style, size_t size)
+
+    # DOM document CSS functions
+    lxb_status_t lxb_dom_document_css_init(lxb_dom_document_t *document, bint init_events)
+    void lxb_dom_document_css_destroy(lxb_dom_document_t *document)
+    lxb_status_t lxb_dom_document_stylesheet_apply(lxb_dom_document_t *document,
+                                                   lxb_css_stylesheet_t *sst)
+
+    # HTML document CSS functions
+    lxb_status_t lxb_html_document_css_init(lxb_html_document_t *document, bint init_events)
+    void lxb_html_document_css_destroy(lxb_html_document_t *document)
+    lxb_status_t lxb_html_document_stylesheet_attach(lxb_html_document_t *document,
+                                                     lxb_css_stylesheet_t *sst)
+    lxb_status_t lxb_html_document_stylesheet_add(lxb_html_document_t *document,
+                                                  lxb_css_stylesheet_t *sst)
+
+    # HTML element style functions
+    const lxb_css_rule_declaration_t * lxb_html_element_style_by_name(const lxb_html_element_t *element,
+                                                                       const lxb_char_t *name, size_t size)
+    const lxb_css_rule_declaration_t * lxb_html_element_style_by_id(const lxb_html_element_t *element, uintptr_t id)
+    lxb_status_t lxb_html_element_style_serialize_str(lxb_html_element_t *element,
+                                                      lexbor_str_t *str,
+                                                      lxb_dom_element_style_opt_t opt)
