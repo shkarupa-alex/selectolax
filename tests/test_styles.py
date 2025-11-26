@@ -27,8 +27,9 @@ class TestBasicStyles:
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
         styles = node.raw_styles
-        assert "background" in styles
-        assert styles["background"] == "red"
+        # background shorthand expands to background-color for simple colors
+        assert "background-color" in styles
+        assert styles["background-color"] == "red"
 
     def test_class_selector_styles(self):
         """Test styles applied via class selector."""
@@ -41,9 +42,12 @@ class TestBasicStyles:
         tree = LexborHTMLParser(html)
         node = tree.css_first(".highlight")
         styles = node.raw_styles
-        assert "background" in styles
-        assert styles["background"] == "yellow"
-        assert styles["padding"] == "5px"
+        # background shorthand expands to background-color for simple colors
+        assert "background-color" in styles
+        assert styles["background-color"] == "yellow"
+        # padding shorthand expands to individual properties
+        assert styles["padding-top"] == "5px"
+        assert styles["padding-right"] == "5px"
 
     def test_id_selector_styles(self):
         """Test styles applied via ID selector."""
@@ -252,7 +256,8 @@ class TestUserProvidedExample:
         styles = node.raw_styles
 
         # .abc class overrides div element selector for background
-        assert styles.get("background") == "black"
+        # background shorthand expands to background-color for simple colors
+        assert styles.get("background-color") == "black"
 
         # These come from the div selector
         assert styles.get("width") == "5pt"
@@ -874,3 +879,402 @@ class TestMediaQueries:
         tree = LexborHTMLParser(html)
         node = tree.css_first(".item")
         assert node.raw_styles.get("color") == "red"
+
+
+class TestShorthandExpansion:
+    """Tests for CSS shorthand property expansion."""
+
+    def test_padding_single_value(self):
+        """Test padding with single value expands to all four sides."""
+        html = "<div style='padding: 10px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("padding-top") == "10px"
+        assert styles.get("padding-right") == "10px"
+        assert styles.get("padding-bottom") == "10px"
+        assert styles.get("padding-left") == "10px"
+        assert "padding" not in styles
+
+    def test_padding_two_values(self):
+        """Test padding with two values: top/bottom, right/left."""
+        html = "<div style='padding: 10px 20px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("padding-top") == "10px"
+        assert styles.get("padding-right") == "20px"
+        assert styles.get("padding-bottom") == "10px"
+        assert styles.get("padding-left") == "20px"
+
+    def test_padding_three_values(self):
+        """Test padding with three values: top, right/left, bottom."""
+        html = "<div style='padding: 10px 20px 30px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("padding-top") == "10px"
+        assert styles.get("padding-right") == "20px"
+        assert styles.get("padding-bottom") == "30px"
+        assert styles.get("padding-left") == "20px"
+
+    def test_padding_four_values(self):
+        """Test padding with four values: top, right, bottom, left."""
+        html = "<div style='padding: 10px 20px 30px 40px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("padding-top") == "10px"
+        assert styles.get("padding-right") == "20px"
+        assert styles.get("padding-bottom") == "30px"
+        assert styles.get("padding-left") == "40px"
+
+    def test_margin_expansion(self):
+        """Test margin shorthand expansion."""
+        html = "<div style='margin: 5px 10px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("margin-top") == "5px"
+        assert styles.get("margin-right") == "10px"
+        assert styles.get("margin-bottom") == "5px"
+        assert styles.get("margin-left") == "10px"
+
+    def test_padding_with_zero(self):
+        """Test padding expansion with zero values."""
+        html = "<div style='padding: 0 30px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("padding-top") == "0"
+        assert styles.get("padding-right") == "30px"
+        assert styles.get("padding-bottom") == "0"
+        assert styles.get("padding-left") == "30px"
+
+    def test_shorthand_override_by_longhand(self):
+        """Test that longhand properties override expanded shorthand values."""
+        html = """
+        <style>
+            div { padding: 0 30px }
+            @media (min-width: 800px) { div { padding-right: 0 } }
+        </style>
+        <div></div>
+        """
+        tree = LexborHTMLParser(html, screen_size=1024)
+        node = tree.css_first("div")
+        styles = node.eval_styles
+        assert styles.get("padding-top") == 0.0
+        assert styles.get("padding-right") == 0.0  # Overridden by media query
+        assert styles.get("padding-bottom") == 0.0
+        assert styles.get("padding-left") == 30.0
+
+    def test_shorthand_no_override_when_media_doesnt_match(self):
+        """Test shorthand expansion when media query doesn't match."""
+        html = """
+        <style>
+            div { padding: 0 30px }
+            @media (min-width: 800px) { div { padding-right: 0 } }
+        </style>
+        <div></div>
+        """
+        tree = LexborHTMLParser(html, screen_size=600)
+        node = tree.css_first("div")
+        styles = node.eval_styles
+        assert styles.get("padding-top") == 0.0
+        assert styles.get("padding-right") == 30.0  # Not overridden
+        assert styles.get("padding-bottom") == 0.0
+        assert styles.get("padding-left") == 30.0
+
+    def test_border_width_expansion(self):
+        """Test border-width shorthand expansion."""
+        html = "<div style='border-width: 1px 2px 3px 4px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("border-top-width") == "1px"
+        assert styles.get("border-right-width") == "2px"
+        assert styles.get("border-bottom-width") == "3px"
+        assert styles.get("border-left-width") == "4px"
+
+    def test_border_style_expansion(self):
+        """Test border-style shorthand expansion."""
+        html = "<div style='border-style: solid dashed'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("border-top-style") == "solid"
+        assert styles.get("border-right-style") == "dashed"
+        assert styles.get("border-bottom-style") == "solid"
+        assert styles.get("border-left-style") == "dashed"
+
+    def test_border_color_expansion(self):
+        """Test border-color shorthand expansion."""
+        html = "<div style='border-color: red blue green yellow'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("border-top-color") == "red"
+        assert styles.get("border-right-color") == "blue"
+        assert styles.get("border-bottom-color") == "green"
+        assert styles.get("border-left-color") == "yellow"
+
+    def test_border_shorthand_expansion(self):
+        """Test border shorthand expansion."""
+        html = "<div style='border: 1px solid red'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("border-top-width") == "1px"
+        assert styles.get("border-top-style") == "solid"
+        assert styles.get("border-top-color") == "red"
+        assert styles.get("border-left-width") == "1px"
+
+    def test_border_radius_single_value(self):
+        """Test border-radius single value expansion."""
+        html = "<div style='border-radius: 5px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("border-top-left-radius") == "5px"
+        assert styles.get("border-top-right-radius") == "5px"
+        assert styles.get("border-bottom-right-radius") == "5px"
+        assert styles.get("border-bottom-left-radius") == "5px"
+
+    def test_border_radius_four_values(self):
+        """Test border-radius four values expansion."""
+        html = "<div style='border-radius: 1px 2px 3px 4px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("border-top-left-radius") == "1px"
+        assert styles.get("border-top-right-radius") == "2px"
+        assert styles.get("border-bottom-right-radius") == "3px"
+        assert styles.get("border-bottom-left-radius") == "4px"
+
+    def test_gap_shorthand(self):
+        """Test gap shorthand expansion."""
+        html = "<div style='gap: 10px 20px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("row-gap") == "10px"
+        assert styles.get("column-gap") == "20px"
+
+    def test_gap_single_value(self):
+        """Test gap shorthand with single value."""
+        html = "<div style='gap: 15px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("row-gap") == "15px"
+        assert styles.get("column-gap") == "15px"
+
+    def test_flex_shorthand_single_number(self):
+        """Test flex shorthand with single number."""
+        html = "<div style='flex: 2'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("flex-grow") == "2"
+        assert styles.get("flex-shrink") == "1"
+        assert styles.get("flex-basis") == "0"
+
+    def test_flex_shorthand_none(self):
+        """Test flex: none shorthand."""
+        html = "<div style='flex: none'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("flex-grow") == "0"
+        assert styles.get("flex-shrink") == "0"
+        assert styles.get("flex-basis") == "auto"
+
+    def test_flex_shorthand_auto(self):
+        """Test flex: auto shorthand."""
+        html = "<div style='flex: auto'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("flex-grow") == "1"
+        assert styles.get("flex-shrink") == "1"
+        assert styles.get("flex-basis") == "auto"
+
+    def test_overflow_shorthand(self):
+        """Test overflow shorthand expansion."""
+        html = "<div style='overflow: hidden scroll'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("overflow-x") == "hidden"
+        assert styles.get("overflow-y") == "scroll"
+
+    def test_overflow_single_value(self):
+        """Test overflow shorthand with single value."""
+        html = "<div style='overflow: auto'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("overflow-x") == "auto"
+        assert styles.get("overflow-y") == "auto"
+
+    def test_background_color_expansion(self):
+        """Test background shorthand with simple color."""
+        html = "<div style='background: red'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("background-color") == "red"
+
+    def test_background_hex_color(self):
+        """Test background shorthand with hex color."""
+        html = "<div style='background: #ff0000'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("background-color") == "#ff0000"
+
+    def test_background_rgb_color(self):
+        """Test background shorthand with rgb color."""
+        html = "<div style='background: rgb(255, 0, 0)'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("background-color") == "rgb(255, 0, 0)"
+
+    def test_outline_shorthand(self):
+        """Test outline shorthand expansion."""
+        html = "<div style='outline: 2px solid blue'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("outline-width") == "2px"
+        assert styles.get("outline-style") == "solid"
+        assert styles.get("outline-color") == "blue"
+
+    def test_flex_flow_shorthand(self):
+        """Test flex-flow shorthand expansion."""
+        html = "<div style='flex-flow: column wrap'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("flex-direction") == "column"
+        assert styles.get("flex-wrap") == "wrap"
+
+    def test_text_decoration_shorthand(self):
+        """Test text-decoration shorthand expansion."""
+        html = "<div style='text-decoration: underline wavy red'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("text-decoration-line") == "underline"
+        assert styles.get("text-decoration-style") == "wavy"
+        assert styles.get("text-decoration-color") == "red"
+
+    def test_list_style_shorthand(self):
+        """Test list-style shorthand expansion."""
+        html = "<ul style='list-style: square inside'></ul>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("ul")
+        styles = node.raw_styles
+        assert styles.get("list-style-type") == "square"
+        assert styles.get("list-style-position") == "inside"
+
+    def test_style_element_shorthand_expansion(self):
+        """Test shorthand expansion from <style> element."""
+        html = """
+        <style>
+            .box { margin: 10px 20px; padding: 5px }
+        </style>
+        <div class="box"></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first(".box")
+        styles = node.raw_styles
+        assert styles.get("margin-top") == "10px"
+        assert styles.get("margin-right") == "20px"
+        assert styles.get("padding-top") == "5px"
+        assert styles.get("padding-left") == "5px"
+
+    def test_shorthand_with_eval_styles(self):
+        """Test that shorthand expansion works with eval_styles normalization."""
+        html = "<div style='padding: 10px 20px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.eval_styles
+        assert styles.get("padding-top") == 10.0
+        assert styles.get("padding-right") == 20.0
+        assert styles.get("padding-bottom") == 10.0
+        assert styles.get("padding-left") == 20.0
+
+    def test_complex_shorthand_cascade(self):
+        """Test complex cascade with shorthands and longhands."""
+        html = """
+        <style>
+            div { margin: 10px }
+            .special { margin-left: 20px }
+        </style>
+        <div class="special"></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        # margin expands to all four, then margin-left overrides
+        assert styles.get("margin-top") == "10px"
+        assert styles.get("margin-right") == "10px"
+        assert styles.get("margin-bottom") == "10px"
+        assert styles.get("margin-left") == "20px"
+
+    def test_inline_longhand_overrides_stylesheet_shorthand(self):
+        """Test inline longhand overrides stylesheet shorthand."""
+        html = """
+        <style>
+            div { padding: 10px }
+        </style>
+        <div style='padding-left: 50px'></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("padding-top") == "10px"
+        assert styles.get("padding-right") == "10px"
+        assert styles.get("padding-left") == "50px"  # Overridden by inline
+
+    def test_padding_with_different_units(self):
+        """Test padding expansion with different CSS units."""
+        html = "<div style='padding: 1em 2rem 10% 20px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("padding-top") == "1em"
+        assert styles.get("padding-right") == "2rem"
+        assert styles.get("padding-bottom") == "10%"
+        assert styles.get("padding-left") == "20px"
+
+    def test_font_shorthand_basic(self):
+        """Test basic font shorthand expansion."""
+        html = "<div style='font: 16px Arial'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("font-size") == "16px"
+        assert styles.get("font-family") == "Arial"
+
+    def test_font_shorthand_with_weight(self):
+        """Test font shorthand with weight."""
+        html = "<div style='font: bold 14px sans-serif'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("font-weight") == "bold"
+        assert styles.get("font-size") == "14px"
+        assert styles.get("font-family") == "sans-serif"
+
+    def test_font_shorthand_with_line_height(self):
+        """Test font shorthand with size/line-height."""
+        html = "<div style='font: 16px/1.5 Georgia'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("font-size") == "16px"
+        assert styles.get("line-height") == "1.5"
+        assert styles.get("font-family") == "Georgia"

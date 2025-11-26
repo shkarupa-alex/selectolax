@@ -171,6 +171,543 @@ _MEDIA_WIDTH_PATTERN = re.compile(
     re.IGNORECASE
 )
 
+# Pattern to split CSS values respecting parentheses and quotes
+_CSS_VALUE_SPLIT_PATTERN = re.compile(r'''
+    (?:                           # Start of group
+        [^\s()"']+                # Non-space, non-paren, non-quote chars
+        |
+        \([^)]*\)                 # Parenthesized groups (e.g., rgb(), var())
+        |
+        "[^"]*"                   # Double-quoted strings
+        |
+        '[^']*'                   # Single-quoted strings
+    )+
+''', re.VERBOSE)
+
+
+def _split_css_value(value: str) -> list:
+    """Split a CSS value into parts, respecting parentheses and quotes.
+    
+    For example:
+    - "10px 20px" -> ["10px", "20px"]
+    - "10px 20px 30px" -> ["10px", "20px", "30px"]
+    - "rgb(255, 0, 0) 10px" -> ["rgb(255, 0, 0)", "10px"]
+    """
+    if not value:
+        return []
+    return _CSS_VALUE_SPLIT_PATTERN.findall(value.strip())
+
+
+def _expand_box_shorthand(value: str, prefix: str, suffix: str = '') -> dict:
+    """Expand a box model shorthand (padding, margin, border-width, etc.).
+    
+    Box model shorthands follow the pattern:
+    - 1 value:  all four sides
+    - 2 values: top/bottom, right/left
+    - 3 values: top, right/left, bottom
+    - 4 values: top, right, bottom, left
+    
+    Parameters
+    ----------
+    value : str
+        The shorthand value (e.g., "10px 20px")
+    prefix : str
+        The property prefix (e.g., "padding", "margin", "border")
+    suffix : str
+        Optional suffix (e.g., "-width" for border-width)
+    
+    Returns
+    -------
+    dict
+        Expanded properties with their values
+    """
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    # Determine values for each side
+    if len(parts) == 1:
+        top = right = bottom = left = parts[0]
+    elif len(parts) == 2:
+        top = bottom = parts[0]
+        right = left = parts[1]
+    elif len(parts) == 3:
+        top = parts[0]
+        right = left = parts[1]
+        bottom = parts[2]
+    else:  # 4 or more values
+        top = parts[0]
+        right = parts[1]
+        bottom = parts[2]
+        left = parts[3]
+    
+    return {
+        f'{prefix}-top{suffix}': top,
+        f'{prefix}-right{suffix}': right,
+        f'{prefix}-bottom{suffix}': bottom,
+        f'{prefix}-left{suffix}': left,
+    }
+
+
+def _expand_border_radius(value: str) -> dict:
+    """Expand border-radius shorthand.
+    
+    border-radius can have 1-4 values for corners:
+    - 1 value: all corners
+    - 2 values: top-left/bottom-right, top-right/bottom-left
+    - 3 values: top-left, top-right/bottom-left, bottom-right
+    - 4 values: top-left, top-right, bottom-right, bottom-left
+    
+    Note: This handles the simple case. Complex syntax with "/" for 
+    horizontal/vertical radii is preserved as-is.
+    """
+    if '/' in value:
+        # Complex syntax, don't expand
+        return {'border-radius': value}
+    
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    if len(parts) == 1:
+        tl = tr = br = bl = parts[0]
+    elif len(parts) == 2:
+        tl = br = parts[0]
+        tr = bl = parts[1]
+    elif len(parts) == 3:
+        tl = parts[0]
+        tr = bl = parts[1]
+        br = parts[2]
+    else:
+        tl = parts[0]
+        tr = parts[1]
+        br = parts[2]
+        bl = parts[3]
+    
+    return {
+        'border-top-left-radius': tl,
+        'border-top-right-radius': tr,
+        'border-bottom-right-radius': br,
+        'border-bottom-left-radius': bl,
+    }
+
+
+def _expand_gap(value: str) -> dict:
+    """Expand gap shorthand to row-gap and column-gap."""
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    if len(parts) == 1:
+        return {'row-gap': parts[0], 'column-gap': parts[0]}
+    else:
+        return {'row-gap': parts[0], 'column-gap': parts[1]}
+
+
+def _expand_flex(value: str) -> dict:
+    """Expand flex shorthand to flex-grow, flex-shrink, flex-basis.
+    
+    Common patterns:
+    - "none" -> 0 0 auto
+    - "auto" -> 1 1 auto
+    - single number -> that number 1 0
+    - two values -> grow shrink
+    - three values -> grow shrink basis
+    """
+    value = value.strip().lower()
+    
+    if value == 'none':
+        return {'flex-grow': '0', 'flex-shrink': '0', 'flex-basis': 'auto'}
+    if value == 'auto':
+        return {'flex-grow': '1', 'flex-shrink': '1', 'flex-basis': 'auto'}
+    if value == 'initial':
+        return {'flex-grow': '0', 'flex-shrink': '1', 'flex-basis': 'auto'}
+    
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    if len(parts) == 1:
+        # Single value: if it's a number, it's flex-grow
+        try:
+            float(parts[0])
+            return {'flex-grow': parts[0], 'flex-shrink': '1', 'flex-basis': '0'}
+        except ValueError:
+            # It's a basis value
+            return {'flex-grow': '1', 'flex-shrink': '1', 'flex-basis': parts[0]}
+    elif len(parts) == 2:
+        try:
+            float(parts[1])
+            # Both are numbers: grow and shrink
+            return {'flex-grow': parts[0], 'flex-shrink': parts[1], 'flex-basis': '0'}
+        except ValueError:
+            # Second is basis
+            return {'flex-grow': parts[0], 'flex-shrink': '1', 'flex-basis': parts[1]}
+    else:
+        return {'flex-grow': parts[0], 'flex-shrink': parts[1], 'flex-basis': parts[2]}
+
+
+def _expand_flex_flow(value: str) -> dict:
+    """Expand flex-flow shorthand to flex-direction and flex-wrap."""
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    direction_values = {'row', 'row-reverse', 'column', 'column-reverse'}
+    wrap_values = {'nowrap', 'wrap', 'wrap-reverse'}
+    
+    result = {}
+    for part in parts:
+        part_lower = part.lower()
+        if part_lower in direction_values:
+            result['flex-direction'] = part
+        elif part_lower in wrap_values:
+            result['flex-wrap'] = part
+    
+    return result
+
+
+def _expand_outline(value: str) -> dict:
+    """Expand outline shorthand to outline-width, outline-style, outline-color.
+    
+    Values can be in any order. Style is required.
+    """
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    style_values = {'none', 'hidden', 'dotted', 'dashed', 'solid', 'double',
+                    'groove', 'ridge', 'inset', 'outset', 'auto'}
+    width_keywords = {'thin', 'medium', 'thick'}
+    
+    result = {}
+    for part in parts:
+        part_lower = part.lower()
+        if part_lower in style_values:
+            result['outline-style'] = part
+        elif part_lower in width_keywords or _VALUE_UNIT_PATTERN.match(part):
+            result['outline-width'] = part
+        else:
+            result['outline-color'] = part
+    
+    return result
+
+
+def _expand_list_style(value: str) -> dict:
+    """Expand list-style shorthand."""
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    type_values = {'disc', 'circle', 'square', 'decimal', 'decimal-leading-zero',
+                   'lower-roman', 'upper-roman', 'lower-greek', 'lower-latin',
+                   'upper-latin', 'armenian', 'georgian', 'lower-alpha',
+                   'upper-alpha', 'none'}
+    position_values = {'inside', 'outside'}
+    
+    result = {}
+    for part in parts:
+        part_lower = part.lower()
+        if part_lower in type_values:
+            result['list-style-type'] = part
+        elif part_lower in position_values:
+            result['list-style-position'] = part
+        elif part.startswith('url(') or part == 'none':
+            if 'list-style-type' not in result:
+                result['list-style-image'] = part
+    
+    return result
+
+
+def _expand_background(value: str) -> dict:
+    """Expand background shorthand.
+    
+    This is a simplified expansion that handles the most common cases:
+    - Color values
+    - Image URLs
+    
+    Complex background layers and positions are preserved as-is.
+    """
+    value_lower = value.strip().lower()
+    
+    # Check if it's a simple color
+    if value_lower in _CSS_COLORS:
+        return {'background-color': value}
+    
+    # Check for hex color
+    if value.startswith('#'):
+        return {'background-color': value}
+    
+    # Check for rgb/rgba/hsl/hsla
+    if any(value_lower.startswith(f) for f in ('rgb(', 'rgba(', 'hsl(', 'hsla(')):
+        return {'background-color': value}
+    
+    # Check for url() - it's a background-image
+    if 'url(' in value_lower:
+        # Complex background, keep as-is
+        return {'background': value}
+    
+    # For other complex values, keep the shorthand
+    return {'background': value}
+
+
+def _expand_border(value: str) -> dict:
+    """Expand border shorthand to individual properties.
+    
+    border: width style color
+    """
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    style_values = {'none', 'hidden', 'dotted', 'dashed', 'solid', 'double',
+                    'groove', 'ridge', 'inset', 'outset'}
+    width_keywords = {'thin', 'medium', 'thick'}
+    
+    width = style = color = None
+    
+    for part in parts:
+        part_lower = part.lower()
+        if part_lower in style_values:
+            style = part
+        elif part_lower in width_keywords or _VALUE_UNIT_PATTERN.match(part):
+            width = part
+        else:
+            color = part
+    
+    result = {}
+    if width:
+        for side in ('top', 'right', 'bottom', 'left'):
+            result[f'border-{side}-width'] = width
+    if style:
+        for side in ('top', 'right', 'bottom', 'left'):
+            result[f'border-{side}-style'] = style
+    if color:
+        for side in ('top', 'right', 'bottom', 'left'):
+            result[f'border-{side}-color'] = color
+    
+    return result
+
+
+def _expand_border_side(value: str, side: str) -> dict:
+    """Expand border-top/right/bottom/left shorthand."""
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    style_values = {'none', 'hidden', 'dotted', 'dashed', 'solid', 'double',
+                    'groove', 'ridge', 'inset', 'outset'}
+    width_keywords = {'thin', 'medium', 'thick'}
+    
+    width = style = color = None
+    
+    for part in parts:
+        part_lower = part.lower()
+        if part_lower in style_values:
+            style = part
+        elif part_lower in width_keywords or _VALUE_UNIT_PATTERN.match(part):
+            width = part
+        else:
+            color = part
+    
+    result = {}
+    if width:
+        result[f'border-{side}-width'] = width
+    if style:
+        result[f'border-{side}-style'] = style
+    if color:
+        result[f'border-{side}-color'] = color
+    
+    return result
+
+
+def _expand_font(value: str) -> dict:
+    """Expand font shorthand.
+    
+    font: [style] [variant] [weight] [stretch] size[/line-height] family
+    
+    This is complex; we handle common patterns.
+    """
+    # System fonts
+    system_fonts = {'caption', 'icon', 'menu', 'message-box', 'small-caption', 'status-bar'}
+    if value.strip().lower() in system_fonts:
+        return {'font': value}
+    
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    style_values = {'normal', 'italic', 'oblique'}
+    variant_values = {'normal', 'small-caps'}
+    weight_values = {'normal', 'bold', 'bolder', 'lighter', 
+                     '100', '200', '300', '400', '500', '600', '700', '800', '900'}
+    stretch_values = {'normal', 'ultra-condensed', 'extra-condensed', 'condensed',
+                      'semi-condensed', 'semi-expanded', 'expanded', 'extra-expanded',
+                      'ultra-expanded'}
+    
+    result = {}
+    found_size = False
+    i = 0
+    
+    # Process optional values before size
+    while i < len(parts) and not found_size:
+        part = parts[i]
+        part_lower = part.lower()
+        
+        # Check if this is the size (has a unit or is a size keyword)
+        if '/' in part or _VALUE_UNIT_PATTERN.match(part) or part_lower in (
+            'xx-small', 'x-small', 'small', 'medium', 'large', 'x-large', 'xx-large',
+            'smaller', 'larger'
+        ):
+            # This is size[/line-height]
+            if '/' in part:
+                size_parts = part.split('/', 1)
+                result['font-size'] = size_parts[0]
+                result['line-height'] = size_parts[1]
+            else:
+                result['font-size'] = part
+            found_size = True
+        elif part_lower in style_values and 'font-style' not in result:
+            result['font-style'] = part
+        elif part_lower in variant_values and 'font-variant' not in result:
+            result['font-variant'] = part
+        elif part_lower in weight_values and 'font-weight' not in result:
+            result['font-weight'] = part
+        elif part_lower in stretch_values and 'font-stretch' not in result:
+            result['font-stretch'] = part
+        
+        i += 1
+    
+    # Rest is font-family
+    if i < len(parts):
+        result['font-family'] = ' '.join(parts[i:])
+    
+    return result
+
+
+def _expand_text_decoration(value: str) -> dict:
+    """Expand text-decoration shorthand."""
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    line_values = {'none', 'underline', 'overline', 'line-through', 'blink'}
+    style_values = {'solid', 'double', 'dotted', 'dashed', 'wavy'}
+    
+    result = {}
+    for part in parts:
+        part_lower = part.lower()
+        if part_lower in line_values:
+            result['text-decoration-line'] = part
+        elif part_lower in style_values:
+            result['text-decoration-style'] = part
+        else:
+            result['text-decoration-color'] = part
+    
+    return result
+
+
+def _expand_overflow(value: str) -> dict:
+    """Expand overflow shorthand to overflow-x and overflow-y."""
+    parts = _split_css_value(value)
+    if not parts:
+        return {}
+    
+    if len(parts) == 1:
+        return {'overflow-x': parts[0], 'overflow-y': parts[0]}
+    else:
+        return {'overflow-x': parts[0], 'overflow-y': parts[1]}
+
+
+def _expand_shorthand_properties(styles: dict) -> dict:
+    """Expand all CSS shorthand properties to their longhand forms.
+    
+    This function takes a dictionary of CSS properties and expands any
+    shorthand properties to their individual longhand properties.
+    Existing longhand properties take precedence over expanded values.
+    
+    Parameters
+    ----------
+    styles : dict
+        Dictionary of CSS property names to values
+    
+    Returns
+    -------
+    dict
+        Dictionary with shorthand properties expanded to longhand
+    """
+    if not styles:
+        return styles
+    
+    result = {}
+    
+    # First pass: expand shorthands
+    for prop, value in styles.items():
+        prop_lower = prop.lower()
+        expanded = None
+        
+        # Box model shorthands
+        if prop_lower == 'padding':
+            expanded = _expand_box_shorthand(value, 'padding')
+        elif prop_lower == 'margin':
+            expanded = _expand_box_shorthand(value, 'margin')
+        elif prop_lower == 'border-width':
+            expanded = _expand_box_shorthand(value, 'border', '-width')
+        elif prop_lower == 'border-style':
+            expanded = _expand_box_shorthand(value, 'border', '-style')
+        elif prop_lower == 'border-color':
+            expanded = _expand_box_shorthand(value, 'border', '-color')
+        elif prop_lower == 'border-radius':
+            expanded = _expand_border_radius(value)
+        
+        # Border shorthands
+        elif prop_lower == 'border':
+            expanded = _expand_border(value)
+        elif prop_lower == 'border-top':
+            expanded = _expand_border_side(value, 'top')
+        elif prop_lower == 'border-right':
+            expanded = _expand_border_side(value, 'right')
+        elif prop_lower == 'border-bottom':
+            expanded = _expand_border_side(value, 'bottom')
+        elif prop_lower == 'border-left':
+            expanded = _expand_border_side(value, 'left')
+        
+        # Flexbox shorthands
+        elif prop_lower == 'flex':
+            expanded = _expand_flex(value)
+        elif prop_lower == 'flex-flow':
+            expanded = _expand_flex_flow(value)
+        elif prop_lower == 'gap':
+            expanded = _expand_gap(value)
+        
+        # Other shorthands
+        elif prop_lower == 'background':
+            expanded = _expand_background(value)
+        elif prop_lower == 'font':
+            expanded = _expand_font(value)
+        elif prop_lower == 'outline':
+            expanded = _expand_outline(value)
+        elif prop_lower == 'list-style':
+            expanded = _expand_list_style(value)
+        elif prop_lower == 'text-decoration':
+            expanded = _expand_text_decoration(value)
+        elif prop_lower == 'overflow':
+            expanded = _expand_overflow(value)
+        
+        if expanded:
+            # Add expanded properties (don't overwrite existing longhands)
+            for exp_prop, exp_value in expanded.items():
+                if exp_prop not in result:
+                    result[exp_prop] = exp_value
+        else:
+            # Keep the original property
+            result[prop] = value
+    
+    # Second pass: original longhand properties override expanded values
+    # This is already handled above since we process in order and don't overwrite
+    
+    return result
+
 
 def _parse_media_value_to_px(value_str: str, unit: str | None) -> float:
     """Convert a media query value to pixels."""
@@ -580,7 +1117,11 @@ cdef dict _get_element_own_styles(LexborNode node):
 
 
 def _get_raw_styles(LexborNode node):
-    """Get raw CSS styles for a node (including inherited), no normalization."""
+    """Get raw CSS styles for a node (including inherited), no normalization.
+    
+    CSS shorthand properties (padding, margin, border, etc.) are expanded
+    to their individual longhand properties.
+    """
     if node.node == NULL:
         return {}
 
@@ -605,13 +1146,13 @@ def _get_raw_styles(LexborNode node):
         ancestors.append(ancestor_node)
         current = current.parent
 
-    # Get own styles
-    result = _get_element_own_styles(node)
+    # Get own styles and expand shorthands
+    result = _expand_shorthand_properties(_get_element_own_styles(node))
 
-    # Build inherited styles
+    # Build inherited styles (also expanded)
     inherited = {}
     for ancestor in reversed(ancestors):
-        ancestor_styles = _get_element_own_styles(ancestor)
+        ancestor_styles = _expand_shorthand_properties(_get_element_own_styles(ancestor))
         for prop_name, prop_value in ancestor_styles.items():
             if prop_name in _INHERITED_PROPERTIES:
                 inherited[prop_name] = prop_value
