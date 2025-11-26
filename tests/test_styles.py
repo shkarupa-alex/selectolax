@@ -284,6 +284,122 @@ class TestUserProvidedExample:
         assert styles.get("height") == "200px"
 
 
+class TestInheritance:
+    """Tests for CSS inheritance."""
+
+    def test_child_inherits_parent_color(self):
+        """Test that parent styles are inherited by children."""
+        html = """
+        <style>
+            div { color: red }
+        </style>
+        <div>Hello <b>World</b></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("b")
+        styles = node.styles
+        assert styles.get("color") == "red"
+
+    def test_deep_inheritance(self):
+        """Test inheritance works through multiple levels."""
+        html = """
+        <style>
+            .parent { font-family: Arial; color: blue }
+        </style>
+        <div class="parent">
+            <div>
+                <span>
+                    <b>Deep text</b>
+                </span>
+            </div>
+        </div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("b")
+        styles = node.styles
+        assert styles.get("color") == "blue"
+        assert styles.get("font-family") == "Arial"
+
+    def test_child_overrides_inherited(self):
+        """Test that child can override inherited styles."""
+        html = """
+        <style>
+            .parent { color: red }
+            .child { color: blue }
+        </style>
+        <div class="parent">
+            <span class="child">Text</span>
+        </div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first(".child")
+        styles = node.styles
+        assert styles.get("color") == "blue"
+
+    def test_non_inherited_properties_not_inherited(self):
+        """Test that non-inherited properties are not inherited."""
+        html = """
+        <style>
+            div { margin: 10px; padding: 20px; background: red }
+        </style>
+        <div><span>Text</span></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("span")
+        styles = node.styles
+        # These properties should NOT be inherited
+        assert styles.get("margin") is None
+        assert styles.get("padding") is None
+        assert styles.get("background") is None
+
+    def test_inherit_keyword_not_supported(self):
+        """Test that 'inherit' keyword is a known limitation.
+        
+        Note: Lexbor doesn't serialize CSS keyword values like 'inherit', 'initial',
+        'unset', or 'revert'. This is a Lexbor engine limitation.
+        """
+        html = """
+        <style>
+            .parent { background: red }
+            .child { background: inherit }
+        </style>
+        <div class="parent">
+            <span class="child">Text</span>
+        </div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first(".child")
+        styles = node.styles
+        # Note: Due to Lexbor limitation, 'inherit' keyword values are not serialized
+        # So background won't appear in styles (it's None, not "red")
+        assert styles.get("background") is None
+
+    def test_multiple_inherited_properties(self):
+        """Test inheritance of multiple properties."""
+        html = """
+        <style>
+            body { 
+                font-size: 16px;
+                line-height: 1.5;
+                text-align: center;
+                letter-spacing: 1px
+            }
+        </style>
+        <body>
+            <div>
+                <p><span>Text</span></p>
+            </div>
+        </body>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("span")
+        styles = node.styles
+        assert styles.get("font-size") == "16px"
+        assert styles.get("line-height") == "1.5"
+        assert styles.get("text-align") == "center"
+        assert styles.get("letter-spacing") == "1px"
+
+
 class TestLazyInitialization:
     """Tests for lazy CSSOM initialization."""
 
