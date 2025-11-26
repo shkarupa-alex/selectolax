@@ -42,7 +42,8 @@ cdef class LexborHTMLParser:
             The parser does not insert any missing required HTML elements.
         screen_size : int, optional
             Viewport width in pixels for calculating viewport-relative CSS units
-            (vw, vh, vmin, vmax) in eval_styles. Default is 1024.
+            (vw, vh, vmin, vmax) in eval_styles, and for evaluating @media queries
+            with min-width/max-width conditions. Default is 1024.
         """
         cdef size_t html_len
         cdef object bytes_html
@@ -200,6 +201,10 @@ cdef class LexborHTMLParser:
         This method is called lazily when the first style property is accessed.
         It parses all <style> elements in the document and builds the CSSOM.
 
+        Media queries are preprocessed before parsing:
+        - @media rules that match the parser's screen_size have their contents unwrapped
+        - @media rules that don't match are removed entirely
+
         Returns
         -------
         int
@@ -211,6 +216,10 @@ cdef class LexborHTMLParser:
         cdef lxb_css_stylesheet_t* stylesheet
         cdef size_t i
         cdef char* style_tag = "style"
+        cdef lxb_dom_node_t* style_node
+        cdef lxb_dom_node_t* text_node
+        cdef lxb_char_t* css_text
+        cdef size_t css_len
 
         if self.__css_initialized:
             return 0
@@ -240,6 +249,30 @@ cdef class LexborHTMLParser:
         if status == LXB_STATUS_OK:
             for i in range(lxb_dom_collection_length_noi(collection)):
                 style_element = <lxb_html_style_element_t *> lxb_dom_collection_element_noi(collection, i)
+                style_node = <lxb_dom_node_t*> style_element
+
+                # Get the text node containing CSS
+                text_node = style_node.first_child
+                if text_node != NULL and text_node.type == LXB_DOM_NODE_TYPE_TEXT:
+                    # Get the CSS text content
+                    css_text = lxb_dom_node_text_content(text_node, &css_len)
+                    if css_text != NULL and css_len > 0:
+                        try:
+                            css_str = (<bytes>css_text[:css_len]).decode(_ENCODING)
+                            # Preprocess media queries
+                            processed_css = _preprocess_media_queries(css_str, self._screen_size)
+                            # Set the preprocessed CSS back to the text node
+                            processed_bytes = processed_css.encode(_ENCODING)
+                            lxb_dom_node_text_content_set(
+                                text_node,
+                                <lxb_char_t*> processed_bytes,
+                                len(processed_bytes)
+                            )
+                        except:
+                            pass  # If preprocessing fails, use original CSS
+                        finally:
+                            # Free the text content allocated by lxb_dom_node_text_content
+                            lxb_dom_document_destroy_text_noi(&self.document.dom_document, css_text)
 
                 # Parse the <style> element's CSS content
                 status = lxb_html_style_element_parse(style_element)

@@ -837,15 +837,13 @@ class LexborHTMLParser:
     is_fragment : bool
     screen_size : int
         Viewport width for CSS viewport unit calculations (vw, vh, etc.)
+        and media query evaluation (@media min-width/max-width).
     """
 
     raw_html: bytes
 
     def __init__(
-        self, 
-        html: str | bytes, 
-        is_fragment: bool = False,
-        screen_size: int = 1024
+        self, html: str | bytes, is_fragment: bool = False, screen_size: int = 1024
     ) -> None:
         """Create a parser and load HTML.
 
@@ -863,7 +861,8 @@ class LexborHTMLParser:
             The parser does not insert any missing required HTML elements.
         screen_size : int, optional
             Viewport width in pixels for calculating viewport-relative CSS units
-            (vw, vh, vmin, vmax) in eval_styles. Default is 1024.
+            (vw, vh, vmin, vmax) in eval_styles, and for evaluating @media queries
+            with min-width/max-width conditions. Default is 1024.
         """
         ...
 

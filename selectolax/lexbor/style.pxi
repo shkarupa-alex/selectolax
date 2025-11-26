@@ -161,6 +161,238 @@ _CSS_COLORS = {
 # Regex to parse CSS values with units
 _VALUE_UNIT_PATTERN = re.compile(r'^(-?\d+\.?\d*)(px|in|cm|mm|pt|pc|em|rem|%|vh|vw|vmin|vmax|ch|ex)?$', re.IGNORECASE)
 
+# Regex patterns for media query parsing
+_MEDIA_QUERY_PATTERN = re.compile(
+    r'@media\s*([^{]*)\s*\{',
+    re.IGNORECASE
+)
+_MEDIA_WIDTH_PATTERN = re.compile(
+    r'\(\s*(min-width|max-width)\s*:\s*(\d+(?:\.\d+)?)\s*(px|em|rem)?\s*\)',
+    re.IGNORECASE
+)
+
+
+def _parse_media_value_to_px(value_str: str, unit: str | None) -> float:
+    """Convert a media query value to pixels."""
+    value = float(value_str)
+    if unit is None or unit.lower() == 'px':
+        return value
+    unit = unit.lower()
+    if unit == 'em' or unit == 'rem':
+        return value * 16.0  # Default font size
+    return value
+
+
+def _evaluate_media_condition(condition: str, screen_width: int) -> bool:
+    """Evaluate a media query condition against the screen width.
+    
+    Supports:
+    - (min-width: Xpx) - matches if screen_width >= X
+    - (max-width: Xpx) - matches if screen_width <= X
+    - screen, all - always match
+    - print, speech - never match (for screen rendering)
+    - Combinations with 'and'
+    - 'not' prefix to negate conditions
+    - 'only' prefix (ignored, treated as regular query)
+    
+    Parameters
+    ----------
+    condition : str
+        The media query condition string (e.g., "(min-width: 768px)")
+    screen_width : int
+        The viewport width in pixels
+    
+    Returns
+    -------
+    bool
+        True if the condition matches, False otherwise
+    """
+    condition = condition.strip()
+    
+    if not condition:
+        return True  # Empty condition = matches all
+    
+    # Handle 'not' prefix
+    is_negated = False
+    if condition.lower().startswith('not '):
+        is_negated = True
+        condition = condition[4:].strip()
+    
+    # Handle 'only' prefix (treated same as without it)
+    if condition.lower().startswith('only '):
+        condition = condition[5:].strip()
+    
+    # Check for print/speech media types (never match for screen)
+    condition_lower = condition.lower()
+    if condition_lower.startswith('print') or condition_lower.startswith('speech'):
+        return is_negated  # 'not print' matches, 'print' doesn't
+    
+    # Handle media type prefixes (screen, all)
+    # Remove them as they always match for our screen rendering context
+    for media_type in ('screen', 'all'):
+        if condition_lower.startswith(media_type):
+            condition = condition[len(media_type):].strip()
+            if condition.lower().startswith('and '):
+                condition = condition[4:].strip()
+            break
+    
+    # If only media type with no conditions, it matches
+    if not condition:
+        return not is_negated
+    
+    # Split by 'and' and evaluate each part
+    # Note: 'or' is handled by comma-separated media queries at a higher level
+    parts = re.split(r'\s+and\s+', condition, flags=re.IGNORECASE)
+    
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        
+        # Try to match width conditions
+        match = _MEDIA_WIDTH_PATTERN.search(part)
+        if match:
+            prop, value_str, unit = match.groups()
+            prop = prop.lower()
+            px_value = _parse_media_value_to_px(value_str, unit)
+            
+            if prop == 'min-width':
+                if screen_width < px_value:
+                    return is_negated  # Condition failed
+            elif prop == 'max-width':
+                if screen_width > px_value:
+                    return is_negated  # Condition failed
+        # Unknown conditions are ignored (treated as matching)
+    
+    return not is_negated
+
+
+def _find_matching_brace(css: str, start: int) -> int:
+    """Find the index of the closing brace matching the opening brace at start.
+    
+    Handles nested braces properly.
+    
+    Parameters
+    ----------
+    css : str
+        The CSS string
+    start : int
+        Index of the opening brace '{'
+    
+    Returns
+    -------
+    int
+        Index of the matching closing brace '}', or -1 if not found
+    """
+    depth = 0
+    in_string = False
+    string_char = None
+    i = start
+    
+    while i < len(css):
+        char = css[i]
+        
+        # Handle string literals
+        if char in ('"', "'") and (i == 0 or css[i-1] != '\\'):
+            if not in_string:
+                in_string = True
+                string_char = char
+            elif char == string_char:
+                in_string = False
+                string_char = None
+        elif not in_string:
+            if char == '{':
+                depth += 1
+            elif char == '}':
+                depth -= 1
+                if depth == 0:
+                    return i
+        i += 1
+    
+    return -1
+
+
+def _preprocess_media_queries(css_text: str, screen_width: int) -> str:
+    """Preprocess CSS to unwrap matching @media rules.
+    
+    This function parses @media blocks in CSS and:
+    - For media queries that match the given screen_width, extracts and keeps
+      the inner CSS rules (unwrapping the @media block)
+    - For media queries that don't match, removes the entire @media block
+    
+    Parameters
+    ----------
+    css_text : str
+        The raw CSS text to preprocess
+    screen_width : int
+        The viewport width in pixels to evaluate media queries against
+    
+    Returns
+    -------
+    str
+        The preprocessed CSS with media queries resolved
+    
+    Examples
+    --------
+    >>> css = '''
+    ...     div { color: blue }
+    ...     @media (min-width: 800px) { div { color: red } }
+    ... '''
+    >>> _preprocess_media_queries(css, 1024)  # screen_width=1024 >= 800
+    '\\n    div { color: blue }\\n    div { color: red }\\n'
+    >>> _preprocess_media_queries(css, 600)  # screen_width=600 < 800
+    '\\n    div { color: blue }\\n    '
+    """
+    if '@media' not in css_text.lower():
+        return css_text
+    
+    result = []
+    pos = 0
+    
+    while pos < len(css_text):
+        # Find next @media
+        match = _MEDIA_QUERY_PATTERN.search(css_text, pos)
+        
+        if not match:
+            # No more @media, append rest of CSS
+            result.append(css_text[pos:])
+            break
+        
+        # Append CSS before this @media
+        result.append(css_text[pos:match.start()])
+        
+        # Get the media condition
+        condition = match.group(1).strip()
+        
+        # Find the opening brace position
+        open_brace_pos = match.end() - 1
+        
+        # Find the matching closing brace
+        close_brace_pos = _find_matching_brace(css_text, open_brace_pos)
+        
+        if close_brace_pos == -1:
+            # Malformed CSS, keep as-is from this point
+            result.append(css_text[match.start():])
+            break
+        
+        # Extract the content inside the @media block
+        inner_content = css_text[open_brace_pos + 1:close_brace_pos]
+        
+        # Handle comma-separated media queries (OR logic)
+        conditions = [c.strip() for c in condition.split(',')]
+        matches = any(_evaluate_media_condition(c, screen_width) for c in conditions)
+        
+        if matches:
+            # Media query matches - include the inner content
+            # Recursively process in case of nested @media
+            processed_inner = _preprocess_media_queries(inner_content, screen_width)
+            result.append(processed_inner)
+        # If doesn't match, we just skip the entire @media block
+        
+        pos = close_brace_pos + 1
+    
+    return ''.join(result)
+
 
 def _normalize_size_value(value, base_font_size=16.0, viewport_width=1024):
     """Normalize a size value to pixels."""

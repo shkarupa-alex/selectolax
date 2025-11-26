@@ -1,6 +1,5 @@
 """Tests for CSS styles functionality."""
 
-import pytest
 from selectolax.lexbor import LexborHTMLParser
 
 
@@ -352,7 +351,7 @@ class TestLazyInitialization:
         <div id="test" class="foo">Hello</div>
         """
         tree = LexborHTMLParser(html)
-        
+
         node = tree.css_first("div")
         _ = node.tag
         _ = node.attributes
@@ -362,7 +361,7 @@ class TestLazyInitialization:
         _ = tree.css("div")
         _ = tree.body
         _ = tree.head
-        
+
         assert tree._css_initialized is False
 
     def test_css_initialized_on_raw_styles_access(self):
@@ -375,7 +374,7 @@ class TestLazyInitialization:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        
+
         assert tree._css_initialized is False
         _ = node.raw_styles
         assert tree._css_initialized is True
@@ -390,7 +389,7 @@ class TestLazyInitialization:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        
+
         assert tree._css_initialized is False
         _ = node.eval_styles
         assert tree._css_initialized is True
@@ -506,7 +505,7 @@ class TestStylesCaching:
         html = "<style>div { color: red }</style><div></div>"
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        
+
         result1 = node.raw_styles
         result2 = node.raw_styles
         assert result1 == result2
@@ -516,7 +515,7 @@ class TestStylesCaching:
         html = "<div style='color: red'></div>"
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        
+
         result1 = node.eval_styles
         result2 = node.eval_styles
         assert result1 == result2
@@ -526,23 +525,24 @@ class TestStylesCaching:
         html = "<div style='color: red'></div>"
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        
+
         result1 = node.raw_styles
         result2 = node.raw_styles
-        
+
         result1["new_prop"] = "value"
         assert "new_prop" not in result2
 
 
-class TestMediaQueriesNotSupported:
-    """Tests documenting that @media queries are NOT supported.
-    
-    Lexbor's CSS engine parses @media rules but does NOT evaluate their conditions.
-    Styles inside @media blocks are completely ignored.
+class TestMediaQueries:
+    """Tests for @media query support.
+
+    Media queries are preprocessed based on the parser's screen_size parameter:
+    - Matching @media rules have their contents unwrapped
+    - Non-matching @media rules are removed entirely
     """
 
-    def test_media_query_styles_ignored(self):
-        """Test that styles inside @media are ignored."""
+    def test_min_width_matches(self):
+        """Test that min-width media query matches when screen is large enough."""
         html = """
         <style>
             div { color: blue }
@@ -552,14 +552,93 @@ class TestMediaQueriesNotSupported:
         </style>
         <div></div>
         """
+        # Default screen_size is 1024, which is >= 800
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        
-        # Only the base style is applied - @media is ignored
+
+        # @media matches, so red overrides blue
+        assert node.raw_styles.get("color") == "red"
+
+    def test_min_width_does_not_match(self):
+        """Test that min-width media query doesn't match when screen is too small."""
+        html = """
+        <style>
+            div { color: blue }
+            @media (min-width: 800px) {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        # screen_size=600 is < 800, so media query doesn't match
+        tree = LexborHTMLParser(html, screen_size=600)
+        node = tree.css_first("div")
+
+        # @media doesn't match, so blue is kept
+        assert node.raw_styles.get("color") == "blue"
+
+    def test_max_width_matches(self):
+        """Test that max-width media query matches when screen is small enough."""
+        html = """
+        <style>
+            div { color: blue }
+            @media (max-width: 800px) {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        # screen_size=600 is <= 800, so media query matches
+        tree = LexborHTMLParser(html, screen_size=600)
+        node = tree.css_first("div")
+
+        assert node.raw_styles.get("color") == "red"
+
+    def test_max_width_does_not_match(self):
+        """Test that max-width media query doesn't match when screen is too large."""
+        html = """
+        <style>
+            div { color: blue }
+            @media (max-width: 800px) {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        # Default screen_size=1024 is > 800, so media query doesn't match
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+
+        assert node.raw_styles.get("color") == "blue"
+
+    def test_min_and_max_width_combined(self):
+        """Test combined min-width and max-width conditions."""
+        html = """
+        <style>
+            div { color: blue }
+            @media (min-width: 600px) and (max-width: 1200px) {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        # screen_size=800 is between 600 and 1200
+        tree = LexborHTMLParser(html, screen_size=800)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "red"
+
+        # screen_size=400 is < 600, doesn't match
+        tree = LexborHTMLParser(html, screen_size=400)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "blue"
+
+        # screen_size=1400 is > 1200, doesn't match
+        tree = LexborHTMLParser(html, screen_size=1400)
+        node = tree.css_first("div")
         assert node.raw_styles.get("color") == "blue"
 
     def test_media_print_ignored(self):
-        """Test that @media print is ignored."""
+        """Test that @media print is ignored (doesn't match screen)."""
         html = """
         <style>
             div { color: black }
@@ -571,12 +650,49 @@ class TestMediaQueriesNotSupported:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        
-        # @media print is ignored
+
+        # @media print is for printing, not screen
         assert node.raw_styles.get("color") == "black"
 
-    def test_all_breakpoints_ignored(self):
-        """Test that all @media breakpoints are ignored."""
+    def test_media_screen_matches(self):
+        """Test that @media screen always matches."""
+        html = """
+        <style>
+            div { color: blue }
+            @media screen {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+
+        assert node.raw_styles.get("color") == "red"
+
+    def test_media_screen_with_width(self):
+        """Test @media screen and (min-width: ...)."""
+        html = """
+        <style>
+            div { color: blue }
+            @media screen and (min-width: 800px) {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        # screen_size=1024 matches
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "red"
+
+        # screen_size=600 doesn't match
+        tree = LexborHTMLParser(html, screen_size=600)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "blue"
+
+    def test_multiple_breakpoints(self):
+        """Test multiple breakpoint media queries."""
         html = """
         <style>
             div { font-size: 14px }
@@ -586,8 +702,175 @@ class TestMediaQueriesNotSupported:
         </style>
         <div></div>
         """
+        # Mobile: only base style
+        tree = LexborHTMLParser(html, screen_size=320)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("font-size") == "14px"
+
+        # Small tablet: first breakpoint
+        tree = LexborHTMLParser(html, screen_size=500)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("font-size") == "16px"
+
+        # Tablet: second breakpoint
+        tree = LexborHTMLParser(html, screen_size=800)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("font-size") == "18px"
+
+        # Desktop: all breakpoints match, last one wins
+        tree = LexborHTMLParser(html, screen_size=1200)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("font-size") == "20px"
+
+    def test_comma_separated_media_queries(self):
+        """Test comma-separated media queries (OR logic)."""
+        html = """
+        <style>
+            div { color: blue }
+            @media (max-width: 400px), (min-width: 1000px) {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        # screen_size=300 matches first condition
+        tree = LexborHTMLParser(html, screen_size=300)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "red"
+
+        # screen_size=600 matches neither
+        tree = LexborHTMLParser(html, screen_size=600)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "blue"
+
+        # screen_size=1200 matches second condition
+        tree = LexborHTMLParser(html, screen_size=1200)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "red"
+
+    def test_nested_media_queries(self):
+        """Test that nested media queries are processed correctly."""
+        html = """
+        <style>
+            div { color: blue }
+            @media (min-width: 600px) {
+                div { color: green }
+                @media (min-width: 1000px) {
+                    div { color: red }
+                }
+            }
+        </style>
+        <div></div>
+        """
+        # screen_size=400: neither matches
+        tree = LexborHTMLParser(html, screen_size=400)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "blue"
+
+        # screen_size=800: outer matches, inner doesn't
+        tree = LexborHTMLParser(html, screen_size=800)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "green"
+
+        # screen_size=1200: both match
+        tree = LexborHTMLParser(html, screen_size=1200)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "red"
+
+    def test_media_query_em_units(self):
+        """Test that em units in media queries are converted (1em = 16px)."""
+        html = """
+        <style>
+            div { color: blue }
+            @media (min-width: 50em) {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        # 50em = 800px; screen_size=1024 matches
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        
-        # Only base style applied, all @media rules ignored
-        assert node.raw_styles.get("font-size") == "14px"
+        assert node.raw_styles.get("color") == "red"
+
+        # screen_size=600 < 800px, doesn't match
+        tree = LexborHTMLParser(html, screen_size=600)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "blue"
+
+    def test_media_all_matches(self):
+        """Test that @media all always matches."""
+        html = """
+        <style>
+            div { color: blue }
+            @media all {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "red"
+
+    def test_media_only_screen(self):
+        """Test that 'only screen' is handled like 'screen'."""
+        html = """
+        <style>
+            div { color: blue }
+            @media only screen and (min-width: 800px) {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "red"
+
+    def test_media_not_print(self):
+        """Test that 'not print' matches screen."""
+        html = """
+        <style>
+            div { color: blue }
+            @media not print {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "red"
+
+    def test_css_without_media_queries_unchanged(self):
+        """Test that CSS without media queries works normally."""
+        html = """
+        <style>
+            div { color: blue; font-size: 20px }
+            .special { color: red }
+        </style>
+        <div class="special"></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "red"
+        assert node.raw_styles.get("font-size") == "20px"
+
+    def test_complex_selectors_in_media_query(self):
+        """Test that complex selectors inside media queries work."""
+        html = """
+        <style>
+            .container .item { color: blue }
+            @media (min-width: 800px) {
+                .container .item { color: red }
+                .container .item:hover { color: green }
+            }
+        </style>
+        <div class="container">
+            <span class="item"></span>
+        </div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first(".item")
+        assert node.raw_styles.get("color") == "red"
