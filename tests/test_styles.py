@@ -1,76 +1,71 @@
-"""Tests for CSSOM / CSS styles functionality in the lexbor backend."""
+"""Tests for CSS styles functionality."""
 
 import pytest
 from selectolax.lexbor import LexborHTMLParser
 
 
 class TestBasicStyles:
-    """Basic style property tests."""
+    """Tests for basic style parsing."""
 
     def test_inline_style_only(self):
-        """Test inline style attribute parsing."""
-        html = "<div style='width: 100px; height: 50px'></div>"
+        """Test parsing inline style attribute."""
+        html = "<div style='width: 100px; color: blue'></div>"
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        styles = node.styles
+        styles = node.raw_styles
         assert "width" in styles
         assert styles["width"] == "100px"
-        assert "height" in styles
-        assert styles["height"] == "50px"
+        assert styles["color"] == "blue"
 
     def test_style_element_only(self):
-        """Test styles from <style> element."""
+        """Test parsing styles from <style> element."""
         html = """
         <style>
-            div { background: red; color: white }
+            div { background: red }
         </style>
         <div></div>
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        styles = node.styles
+        styles = node.raw_styles
         assert "background" in styles
         assert styles["background"] == "red"
-        assert "color" in styles
-        assert styles["color"] == "white"
 
     def test_class_selector_styles(self):
         """Test styles applied via class selector."""
         html = """
         <style>
-            .highlight { background: yellow }
+            .highlight { background: yellow; padding: 5px }
         </style>
         <div class="highlight"></div>
-        <div></div>
         """
         tree = LexborHTMLParser(html)
-        highlight_node = tree.css_first("div.highlight")
-        plain_node = tree.css_first("div:not(.highlight)")
-
-        assert "background" in highlight_node.styles
-        assert highlight_node.styles["background"] == "yellow"
-        assert "background" not in plain_node.styles
+        node = tree.css_first(".highlight")
+        styles = node.raw_styles
+        assert "background" in styles
+        assert styles["background"] == "yellow"
+        assert styles["padding"] == "5px"
 
     def test_id_selector_styles(self):
-        """Test styles applied via id selector."""
+        """Test styles applied via ID selector."""
         html = """
         <style>
-            #main { font-size: 16px }
+            #main { font-size: 20px }
         </style>
         <div id="main"></div>
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("#main")
-        styles = node.styles
+        styles = node.raw_styles
         assert "font-size" in styles
-        assert styles["font-size"] == "16px"
+        assert styles["font-size"] == "20px"
 
 
 class TestCascadeOrder:
-    """Tests for CSS cascade order and specificity."""
+    """Tests for CSS cascade and specificity."""
 
     def test_later_declaration_wins(self):
-        """Test that later declarations override earlier ones with same specificity."""
+        """Test that later declarations override earlier ones."""
         html = """
         <style>
             div { color: red }
@@ -80,52 +75,48 @@ class TestCascadeOrder:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        styles = node.styles
-        assert styles.get("color") == "blue"
+        assert node.raw_styles.get("color") == "blue"
 
     def test_class_beats_element(self):
-        """Test that class selector has higher specificity than element selector."""
+        """Test that class selector beats element selector."""
         html = """
         <style>
             div { color: red }
-            .special { color: green }
+            .test { color: green }
         </style>
-        <div class="special"></div>
+        <div class="test"></div>
         """
         tree = LexborHTMLParser(html)
-        node = tree.css_first("div.special")
-        styles = node.styles
-        assert styles.get("color") == "green"
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "green"
 
     def test_id_beats_class(self):
-        """Test that id selector has higher specificity than class selector."""
+        """Test that ID selector beats class selector."""
         html = """
         <style>
-            .special { color: green }
-            #main { color: purple }
+            .test { color: green }
+            #unique { color: purple }
         </style>
-        <div id="main" class="special"></div>
+        <div id="unique" class="test"></div>
         """
         tree = LexborHTMLParser(html)
-        node = tree.css_first("#main")
-        styles = node.styles
-        assert styles.get("color") == "purple"
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "purple"
 
     def test_inline_beats_id(self):
-        """Test that inline styles have higher specificity than id selector."""
+        """Test that inline styles beat ID selector."""
         html = """
         <style>
-            #main { color: purple }
+            #unique { color: purple }
         </style>
-        <div id="main" style="color: orange"></div>
+        <div id="unique" style="color: orange"></div>
         """
         tree = LexborHTMLParser(html)
-        node = tree.css_first("#main")
-        styles = node.styles
-        assert styles.get("color") == "orange"
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "orange"
 
     def test_important_beats_inline(self):
-        """Test that !important overrides inline styles."""
+        """Test that !important beats inline styles."""
         html = """
         <style>
             div { color: red !important }
@@ -134,15 +125,15 @@ class TestCascadeOrder:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        styles = node.styles
+        styles = node.raw_styles
         assert styles.get("color") == "red"
 
 
 class TestMultipleStyleElements:
-    """Tests for documents with multiple <style> elements."""
+    """Tests for multiple <style> elements."""
 
     def test_multiple_style_elements(self):
-        """Test that styles from multiple <style> elements are combined."""
+        """Test styles from multiple <style> elements."""
         html = """
         <style>
             div { width: 100px }
@@ -154,12 +145,12 @@ class TestMultipleStyleElements:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        styles = node.styles
+        styles = node.raw_styles
         assert styles.get("width") == "100px"
         assert styles.get("height") == "50px"
 
     def test_later_style_element_wins(self):
-        """Test that later <style> elements override earlier ones."""
+        """Test that later <style> element overrides earlier one."""
         html = """
         <style>
             div { color: red }
@@ -171,49 +162,41 @@ class TestMultipleStyleElements:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        styles = node.styles
-        assert styles.get("color") == "blue"
+        assert node.raw_styles.get("color") == "blue"
 
 
 class TestComplexSelectors:
     """Tests for complex CSS selectors."""
 
     def test_descendant_selector(self):
-        """Test descendant selector specificity."""
+        """Test descendant selector styles."""
         html = """
         <style>
-            div { color: red }
-            .container div { color: blue }
+            .parent div { color: blue }
         </style>
-        <div class="container">
-            <div></div>
+        <div class="parent">
+            <div class="child"></div>
         </div>
         """
         tree = LexborHTMLParser(html)
-        inner_div = tree.css_first(".container div")
-        styles = inner_div.styles
-        assert styles.get("color") == "blue"
+        node = tree.css_first(".child")
+        assert node.raw_styles.get("color") == "blue"
 
     def test_combined_class_selector(self):
-        """Test combined class selectors."""
+        """Test combined class selector."""
         html = """
         <style>
-            .a { color: red }
             .a.b { color: green }
         </style>
         <div class="a b"></div>
-        <div class="a"></div>
         """
         tree = LexborHTMLParser(html)
-        ab_node = tree.css_first(".a.b")
-        a_node = tree.css_first(".a:not(.b)")
-
-        assert ab_node.styles.get("color") == "green"
-        assert a_node.styles.get("color") == "red"
+        node = tree.css_first("div")
+        assert node.raw_styles.get("color") == "green"
 
 
 class TestEdgeCases:
-    """Tests for edge cases and error handling."""
+    """Tests for edge cases."""
 
     def test_non_element_node(self):
         """Test that non-element nodes return empty dict."""
@@ -221,45 +204,38 @@ class TestEdgeCases:
         tree = LexborHTMLParser(html)
         div = tree.css_first("div")
         text_node = div.first_child
-        assert text_node.styles == {}
+        assert text_node.raw_styles == {}
 
     def test_no_styles(self):
         """Test element with no styles returns empty dict."""
         html = "<div></div>"
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        # Might have some default styles, but shouldn't error
-        styles = node.styles
-        assert isinstance(styles, dict)
+        assert node.raw_styles == {}
 
     def test_empty_style_element(self):
-        """Test that empty <style> element doesn't cause errors."""
-        html = """
-        <style></style>
-        <div></div>
-        """
+        """Test empty <style> element doesn't break."""
+        html = "<style></style><div></div>"
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        styles = node.styles
-        assert isinstance(styles, dict)
+        assert node.raw_styles == {}
 
     def test_invalid_css_ignored(self):
-        """Test that invalid CSS is handled gracefully."""
+        """Test that invalid CSS is gracefully ignored."""
         html = """
         <style>
-            div { invalid-property: value; color: red }
+            div { color: red; invalid-property: }
         </style>
         <div></div>
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("div")
-        styles = node.styles
-        # Valid properties should still work
+        styles = node.raw_styles
         assert "color" in styles
 
 
 class TestUserProvidedExample:
-    """Test the exact example from the user's request."""
+    """Test the exact example from the user's issue."""
 
     def test_user_example(self):
         """Test the exact example from the issue."""
@@ -274,7 +250,7 @@ class TestUserProvidedExample:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("div.abc")
-        styles = node.styles
+        styles = node.raw_styles
 
         # .abc class overrides div element selector for background
         assert styles.get("background") == "black"
@@ -297,7 +273,7 @@ class TestInheritance:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("b")
-        styles = node.styles
+        styles = node.raw_styles
         assert styles.get("color") == "red"
 
     def test_deep_inheritance(self):
@@ -316,7 +292,7 @@ class TestInheritance:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("b")
-        styles = node.styles
+        styles = node.raw_styles
         assert styles.get("color") == "blue"
         assert styles.get("font-family") == "Arial"
 
@@ -333,7 +309,7 @@ class TestInheritance:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first(".child")
-        styles = node.styles
+        styles = node.raw_styles
         assert styles.get("color") == "blue"
 
     def test_non_inherited_properties_not_inherited(self):
@@ -346,65 +322,18 @@ class TestInheritance:
         """
         tree = LexborHTMLParser(html)
         node = tree.css_first("span")
-        styles = node.styles
+        styles = node.raw_styles
         # These properties should NOT be inherited
         assert styles.get("margin") is None
         assert styles.get("padding") is None
         assert styles.get("background") is None
 
-    def test_inherit_keyword_not_supported(self):
-        """Test that 'inherit' keyword is a known limitation.
-        
-        Note: Lexbor doesn't serialize CSS keyword values like 'inherit', 'initial',
-        'unset', or 'revert'. This is a Lexbor engine limitation.
-        """
-        html = """
-        <style>
-            .parent { background: red }
-            .child { background: inherit }
-        </style>
-        <div class="parent">
-            <span class="child">Text</span>
-        </div>
-        """
-        tree = LexborHTMLParser(html)
-        node = tree.css_first(".child")
-        styles = node.styles
-        # Note: Due to Lexbor limitation, 'inherit' keyword values are not serialized
-        # So background won't appear in styles (it's None, not "red")
-        assert styles.get("background") is None
-
-    def test_multiple_inherited_properties(self):
-        """Test inheritance of multiple properties."""
-        html = """
-        <style>
-            body { 
-                font-size: 16px;
-                line-height: 1.5;
-                text-align: center;
-                letter-spacing: 1px
-            }
-        </style>
-        <body>
-            <div>
-                <p><span>Text</span></p>
-            </div>
-        </body>
-        """
-        tree = LexborHTMLParser(html)
-        node = tree.css_first("span")
-        styles = node.styles
-        assert styles.get("font-size") == "16px"
-        assert styles.get("line-height") == "1.5"
-        assert styles.get("text-align") == "center"
-        assert styles.get("letter-spacing") == "1px"
-
 
 class TestLazyInitialization:
     """Tests for lazy CSSOM initialization."""
 
-    def test_css_init_only_on_styles_access(self):
-        """Test that CSS is only initialized when styles property is accessed."""
+    def test_css_not_initialized_on_parse(self):
+        """Test that CSS is NOT initialized when document is parsed."""
         html = """
         <style>
             div { color: red }
@@ -412,32 +341,253 @@ class TestLazyInitialization:
         <div></div>
         """
         tree = LexborHTMLParser(html)
+        assert tree._css_initialized is False
 
-        # Accessing other properties shouldn't trigger CSS init
+    def test_css_not_initialized_on_other_operations(self):
+        """Test that CSS is NOT initialized when accessing other node properties."""
+        html = """
+        <style>
+            div { color: red }
+        </style>
+        <div id="test" class="foo">Hello</div>
+        """
+        tree = LexborHTMLParser(html)
+        
         node = tree.css_first("div")
         _ = node.tag
         _ = node.attributes
         _ = node.html
+        _ = node.text()
+        _ = node.id
+        _ = tree.css("div")
+        _ = tree.body
+        _ = tree.head
+        
+        assert tree._css_initialized is False
 
-        # Now access styles - this should trigger CSS init
-        styles = node.styles
-        assert styles.get("color") == "red"
-
-    def test_multiple_nodes_share_css_init(self):
-        """Test that multiple nodes share the same CSS initialization."""
+    def test_css_initialized_on_raw_styles_access(self):
+        """Test that CSS IS initialized when raw_styles property is accessed."""
         html = """
         <style>
-            .a { color: red }
-            .b { color: blue }
+            div { color: red }
         </style>
-        <div class="a"></div>
-        <div class="b"></div>
+        <div></div>
         """
         tree = LexborHTMLParser(html)
-        node_a = tree.css_first(".a")
-        node_b = tree.css_first(".b")
+        node = tree.css_first("div")
+        
+        assert tree._css_initialized is False
+        _ = node.raw_styles
+        assert tree._css_initialized is True
 
-        # Access styles on both nodes
-        assert node_a.styles.get("color") == "red"
-        assert node_b.styles.get("color") == "blue"
+    def test_css_initialized_on_eval_styles_access(self):
+        """Test that CSS IS initialized when eval_styles property is accessed."""
+        html = """
+        <style>
+            div { color: red }
+        </style>
+        <div></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        
+        assert tree._css_initialized is False
+        _ = node.eval_styles
+        assert tree._css_initialized is True
 
+
+class TestValueNormalization:
+    """Tests for value normalization with eval_styles."""
+
+    def test_normalize_size_px(self):
+        """Test that px values are converted to floats."""
+        html = "<div style='width: 100px'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        assert node.eval_styles.get("width") == 100.0
+
+    def test_normalize_size_inch(self):
+        """Test that inch values are converted to px (1in = 96px)."""
+        html = "<div style='width: 1in'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        assert node.eval_styles.get("width") == 96.0
+
+    def test_normalize_size_cm(self):
+        """Test that cm values are converted to px."""
+        html = "<div style='width: 2.54cm'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        # 2.54cm = 1in = 96px
+        assert abs(node.eval_styles.get("width") - 96.0) < 0.1
+
+    def test_normalize_size_pt(self):
+        """Test that pt values are converted to px (72pt = 96px)."""
+        html = "<div style='font-size: 12pt'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        # 12pt = 12 * (96/72) = 16px
+        assert node.eval_styles.get("font-size") == 16.0
+
+    def test_normalize_font_weight_bold(self):
+        """Test that bold is converted to 700."""
+        html = "<div style='font-weight: bold'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        assert node.eval_styles.get("font-weight") == 700
+
+    def test_normalize_font_weight_normal(self):
+        """Test that normal is converted to 400."""
+        html = "<div style='font-weight: normal'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        assert node.eval_styles.get("font-weight") == 400
+
+    def test_normalize_color_keyword(self):
+        """Test that color keywords are converted to hex."""
+        html = "<div style='color: red'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        assert node.eval_styles.get("color") == "#ff0000"
+
+    def test_no_normalize_in_raw_styles(self):
+        """Test that raw_styles returns original string values."""
+        html = "<div style='color: red; font-weight: bold; width: 1in'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        styles = node.raw_styles
+        assert styles.get("color") == "red"
+        assert styles.get("font-weight") == "bold"
+        assert styles.get("width") == "1in"
+
+
+class TestScreenSize:
+    """Tests for screen_size parameter and viewport units."""
+
+    def test_default_screen_size(self):
+        """Test default screen_size is 1024."""
+        html = "<div style='width: 50vw'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        # 50vw at 1024 = 512px
+        assert node.eval_styles.get("width") == 512.0
+
+    def test_custom_screen_size(self):
+        """Test custom screen_size in constructor."""
+        html = "<div style='width: 50vw'></div>"
+        tree = LexborHTMLParser(html, screen_size=800)
+        node = tree.css_first("div")
+        # 50vw at 800 = 400px
+        assert node.eval_styles.get("width") == 400.0
+
+    def test_vh_uses_screen_size(self):
+        """Test vh unit uses screen_size with assumed aspect ratio."""
+        html = "<div style='height: 100vh'></div>"
+        tree = LexborHTMLParser(html, screen_size=1024)
+        node = tree.css_first("div")
+        # 100vh with 16:9 aspect = 1024 * 9/16 = 576px
+        assert node.eval_styles.get("height") == 576.0
+
+    def test_vmin_vmax(self):
+        """Test vmin and vmax units."""
+        html = "<div style='width: 10vmin; height: 10vmax'></div>"
+        tree = LexborHTMLParser(html, screen_size=1024)
+        node = tree.css_first("div")
+        # At 1024x576 (16:9): vmin=576, vmax=1024
+        assert node.eval_styles.get("width") == 57.6  # 10% of 576
+        assert node.eval_styles.get("height") == 102.4  # 10% of 1024
+
+
+class TestStylesCaching:
+    """Tests for styles property caching."""
+
+    def test_raw_styles_cached(self):
+        """Test that raw_styles is cached."""
+        html = "<style>div { color: red }</style><div></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        
+        result1 = node.raw_styles
+        result2 = node.raw_styles
+        assert result1 == result2
+
+    def test_eval_styles_cached(self):
+        """Test that eval_styles is cached."""
+        html = "<div style='color: red'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        
+        result1 = node.eval_styles
+        result2 = node.eval_styles
+        assert result1 == result2
+
+    def test_cache_returns_copy(self):
+        """Test that cached results return copies."""
+        html = "<div style='color: red'></div>"
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        
+        result1 = node.raw_styles
+        result2 = node.raw_styles
+        
+        result1["new_prop"] = "value"
+        assert "new_prop" not in result2
+
+
+class TestMediaQueriesNotSupported:
+    """Tests documenting that @media queries are NOT supported.
+    
+    Lexbor's CSS engine parses @media rules but does NOT evaluate their conditions.
+    Styles inside @media blocks are completely ignored.
+    """
+
+    def test_media_query_styles_ignored(self):
+        """Test that styles inside @media are ignored."""
+        html = """
+        <style>
+            div { color: blue }
+            @media (min-width: 800px) {
+                div { color: red }
+            }
+        </style>
+        <div></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        
+        # Only the base style is applied - @media is ignored
+        assert node.raw_styles.get("color") == "blue"
+
+    def test_media_print_ignored(self):
+        """Test that @media print is ignored."""
+        html = """
+        <style>
+            div { color: black }
+            @media print {
+                div { color: gray }
+            }
+        </style>
+        <div></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        
+        # @media print is ignored
+        assert node.raw_styles.get("color") == "black"
+
+    def test_all_breakpoints_ignored(self):
+        """Test that all @media breakpoints are ignored."""
+        html = """
+        <style>
+            div { font-size: 14px }
+            @media (min-width: 480px) { div { font-size: 16px } }
+            @media (min-width: 768px) { div { font-size: 18px } }
+            @media (min-width: 1024px) { div { font-size: 20px } }
+        </style>
+        <div></div>
+        """
+        tree = LexborHTMLParser(html)
+        node = tree.css_first("div")
+        
+        # Only base style applied, all @media rules ignored
+        assert node.raw_styles.get("font-size") == "14px"

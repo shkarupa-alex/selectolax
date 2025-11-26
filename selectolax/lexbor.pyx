@@ -25,7 +25,7 @@ cdef class LexborHTMLParser:
 
     html : str (unicode) or bytes
     """
-    def __init__(self, html: str | bytes, is_fragment: bool = False):
+    def __init__(self, html: str | bytes, is_fragment: bool = False, int screen_size: int = 1024):
         """Create a parser and load HTML.
 
         Parameters
@@ -40,12 +40,16 @@ cdef class LexborHTMLParser:
             This matches how browsers construct the DOM when they load an HTML page.
             When ``True``, the input is parsed as an HTML fragment.
             The parser does not insert any missing required HTML elements.
+        screen_size : int, optional
+            Viewport width in pixels for calculating viewport-relative CSS units
+            (vw, vh, vmin, vmax) in eval_styles. Default is 1024.
         """
         cdef size_t html_len
         cdef object bytes_html
         self._is_fragment = is_fragment
         self._selector = None
-        self._css_initialized = False
+        self.__css_initialized = False
+        self._screen_size = screen_size
         self._new_html_document()
         bytes_html, html_len = preprocess_input(html)
         self._parse_html(bytes_html, html_len)
@@ -186,7 +190,7 @@ cdef class LexborHTMLParser:
         freed.
         """
         if self.document != NULL:
-            if self._css_initialized:
+            if self.__css_initialized:
                 lxb_html_document_css_destroy(self.document)
             lxb_html_document_destroy(self.document)
 
@@ -208,7 +212,7 @@ cdef class LexborHTMLParser:
         cdef size_t i
         cdef char* style_tag = "style"
 
-        if self._css_initialized:
+        if self.__css_initialized:
             return 0
 
         if self.document == NULL:
@@ -223,7 +227,7 @@ cdef class LexborHTMLParser:
         # Find and process all <style> elements
         collection = lxb_dom_collection_make(&self.document.dom_document, 16)
         if collection == NULL:
-            self._css_initialized = True
+            self.__css_initialized = True
             return 0
 
         status = lxb_dom_elements_by_tag_name(
@@ -248,7 +252,7 @@ cdef class LexborHTMLParser:
 
         lxb_dom_collection_destroy(collection, <bint> True)
 
-        self._css_initialized = True
+        self.__css_initialized = True
         return 0
 
     def __repr__(self):
@@ -273,6 +277,17 @@ cdef class LexborHTMLParser:
         if self._selector is None:
             self._selector = LexborCSSSelector()
         return self._selector
+
+    @property
+    def _css_initialized(self):
+        """Check if CSS/CSSOM has been initialized (internal, for testing).
+
+        Returns
+        -------
+        bool
+            True if CSS has been initialized, False otherwise.
+        """
+        return self.__css_initialized
 
     @property
     def root(self):
@@ -640,7 +655,8 @@ cdef class LexborHTMLParser:
         obj.cached_script_texts = None
         obj.cached_script_srcs = None
         obj._selector = None
-        obj._css_initialized = False
+        obj.__css_initialized = False
+        obj._screen_size = 1024
         return obj
 
     def clone(self):

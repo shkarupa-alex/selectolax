@@ -789,38 +789,37 @@ class LexborNode:
         ...
 
     @property
-    def styles(self) -> dict[str, str]:
-        """Get computed CSS styles for this node.
+    def raw_styles(self) -> dict[str, str]:
+        """Get raw CSS styles for this node as strings.
 
         This property returns a dictionary of all CSS properties that apply to this node,
-        taking into account cascade order and specificity. The CSSOM is built lazily
-        on first access.
-
-        Inline styles (from the ``style`` attribute) and styles from ``<style>`` elements
-        are all considered during cascade resolution.
+        taking into account cascade order, specificity, and inheritance.
+        Values are returned as raw strings exactly as they appear in CSS.
 
         Returns
         -------
-        dict
-            A dictionary mapping CSS property names (str) to their computed values (str).
+        dict[str, str]
+            A dictionary mapping CSS property names to their string values.
             Returns an empty dictionary for non-element nodes.
+        """
+        ...
 
-        Examples
-        --------
+    @property
+    def eval_styles(self) -> dict[str, str | int | float]:
+        """Get evaluated/normalized CSS styles for this node.
 
-        >>> html = '''
-        ... <style>
-        ...     .abc {background: black}
-        ...     div {background: white; width: 5pt; height: 200px !important}
-        ... </style>
-        ... <div style='padding: 10px;'>
-        ...     <div class="abc"></div>
-        ... </div>
-        ... '''
-        >>> tree = LexborHTMLParser(html)
-        >>> node = tree.css_first("div.abc")
-        >>> node.styles
-        {'background': 'black', 'width': '5pt', 'height': '200px'}
+        This property returns a dictionary of all CSS properties that apply to this node,
+        with values normalized:
+        - Sizes converted to pixels (e.g., '1in' -> 96.0, '12pt' -> 16.0)
+        - Viewport units (vw, vh) calculated using parser's screen_size
+        - Font-weight keywords converted to numbers ('bold' -> 700)
+        - Color keywords converted to hex ('red' -> '#ff0000')
+
+        Returns
+        -------
+        dict[str, str | int | float]
+            A dictionary mapping CSS property names to their normalized values.
+            Returns an empty dictionary for non-element nodes.
         """
         ...
 
@@ -835,11 +834,19 @@ class LexborHTMLParser:
     ----------
 
     html : str (unicode) or bytes
+    is_fragment : bool
+    screen_size : int
+        Viewport width for CSS viewport unit calculations (vw, vh, etc.)
     """
 
     raw_html: bytes
 
-    def __init__(self, html: str | bytes, is_fragment: bool = False) -> None:
+    def __init__(
+        self, 
+        html: str | bytes, 
+        is_fragment: bool = False,
+        screen_size: int = 1024
+    ) -> None:
         """Create a parser and load HTML.
 
         Parameters
@@ -854,6 +861,9 @@ class LexborHTMLParser:
             This matches how browsers construct the DOM when they load an HTML page.
             When ``True``, the input is parsed as an HTML fragment.
             The parser does not insert any missing required HTML elements.
+        screen_size : int, optional
+            Viewport width in pixels for calculating viewport-relative CSS units
+            (vw, vh, vmin, vmax) in eval_styles. Default is 1024.
         """
         ...
 

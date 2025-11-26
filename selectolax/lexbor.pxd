@@ -240,6 +240,8 @@ cdef class LexborNode:
     cdef:
         lxb_dom_node_t *node
         public LexborHTMLParser parser
+        public object _raw_styles_cache  # Cache for raw_styles property
+        public object _eval_styles_cache  # Cache for eval_styles property
     cdef bint _is_node_type(self, lxb_dom_node_type_t expected_type)
     cdef bint _is_empty_text_node(self, lxb_dom_node_t *node)
 
@@ -262,8 +264,9 @@ cdef class LexborCSSSelector:
 cdef class LexborHTMLParser:
     cdef lxb_html_document_t *document
     cdef bint _is_fragment
-    cdef bint _css_initialized
+    cdef bint __css_initialized
     cdef public bytes raw_html
+    cdef public int _screen_size
     cdef LexborCSSSelector _selector
     cdef inline void _new_html_document(self)
     cdef inline lxb_status_t _parse_html_document(self, char *html, size_t html_len) nogil

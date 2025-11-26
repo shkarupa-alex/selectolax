@@ -2,6 +2,7 @@
 # This module provides access to computed CSS styles for DOM elements
 
 cimport cython
+import re
 
 
 # CSS properties that are inherited by default
@@ -68,12 +69,218 @@ _INHERITED_PROPERTIES = frozenset({
 })
 
 
-cdef dict _get_element_own_styles(LexborNode node):
-    """Get styles directly applied to an element (not inherited).
+# Unit conversion to pixels (base: 96 DPI)
+# 1in = 96px, 1cm = 96/2.54px, 1mm = 96/25.4px, 1pt = 96/72px, 1pc = 96/6px
+_UNIT_TO_PX = {
+    'px': 1.0,
+    'in': 96.0,
+    'cm': 96.0 / 2.54,
+    'mm': 96.0 / 25.4,
+    'pt': 96.0 / 72.0,
+    'pc': 96.0 / 6.0,
+}
+
+
+# Font-weight keyword normalization
+_FONT_WEIGHT_KEYWORDS = {
+    'normal': 400,
+    'bold': 700,
+    'lighter': 100,  # Simplified - actual value depends on parent
+    'bolder': 900,   # Simplified - actual value depends on parent
+    'thin': 100,
+    'hairline': 100,
+    'extra-light': 200,
+    'ultra-light': 200,
+    'light': 300,
+    'regular': 400,
+    'medium': 500,
+    'semi-bold': 600,
+    'demi-bold': 600,
+    'extra-bold': 800,
+    'ultra-bold': 800,
+    'black': 900,
+    'heavy': 900,
+}
+
+
+# CSS named colors to hex
+_CSS_COLORS = {
+    'aliceblue': '#f0f8ff', 'antiquewhite': '#faebd7', 'aqua': '#00ffff',
+    'aquamarine': '#7fffd4', 'azure': '#f0ffff', 'beige': '#f5f5dc',
+    'bisque': '#ffe4c4', 'black': '#000000', 'blanchedalmond': '#ffebcd',
+    'blue': '#0000ff', 'blueviolet': '#8a2be2', 'brown': '#a52a2a',
+    'burlywood': '#deb887', 'cadetblue': '#5f9ea0', 'chartreuse': '#7fff00',
+    'chocolate': '#d2691e', 'coral': '#ff7f50', 'cornflowerblue': '#6495ed',
+    'cornsilk': '#fff8dc', 'crimson': '#dc143c', 'cyan': '#00ffff',
+    'darkblue': '#00008b', 'darkcyan': '#008b8b', 'darkgoldenrod': '#b8860b',
+    'darkgray': '#a9a9a9', 'darkgreen': '#006400', 'darkgrey': '#a9a9a9',
+    'darkkhaki': '#bdb76b', 'darkmagenta': '#8b008b', 'darkolivegreen': '#556b2f',
+    'darkorange': '#ff8c00', 'darkorchid': '#9932cc', 'darkred': '#8b0000',
+    'darksalmon': '#e9967a', 'darkseagreen': '#8fbc8f', 'darkslateblue': '#483d8b',
+    'darkslategray': '#2f4f4f', 'darkslategrey': '#2f4f4f', 'darkturquoise': '#00ced1',
+    'darkviolet': '#9400d3', 'deeppink': '#ff1493', 'deepskyblue': '#00bfff',
+    'dimgray': '#696969', 'dimgrey': '#696969', 'dodgerblue': '#1e90ff',
+    'firebrick': '#b22222', 'floralwhite': '#fffaf0', 'forestgreen': '#228b22',
+    'fuchsia': '#ff00ff', 'gainsboro': '#dcdcdc', 'ghostwhite': '#f8f8ff',
+    'gold': '#ffd700', 'goldenrod': '#daa520', 'gray': '#808080',
+    'green': '#008000', 'greenyellow': '#adff2f', 'grey': '#808080',
+    'honeydew': '#f0fff0', 'hotpink': '#ff69b4', 'indianred': '#cd5c5c',
+    'indigo': '#4b0082', 'ivory': '#fffff0', 'khaki': '#f0e68c',
+    'lavender': '#e6e6fa', 'lavenderblush': '#fff0f5', 'lawngreen': '#7cfc00',
+    'lemonchiffon': '#fffacd', 'lightblue': '#add8e6', 'lightcoral': '#f08080',
+    'lightcyan': '#e0ffff', 'lightgoldenrodyellow': '#fafad2', 'lightgray': '#d3d3d3',
+    'lightgreen': '#90ee90', 'lightgrey': '#d3d3d3', 'lightpink': '#ffb6c1',
+    'lightsalmon': '#ffa07a', 'lightseagreen': '#20b2aa', 'lightskyblue': '#87cefa',
+    'lightslategray': '#778899', 'lightslategrey': '#778899', 'lightsteelblue': '#b0c4de',
+    'lightyellow': '#ffffe0', 'lime': '#00ff00', 'limegreen': '#32cd32',
+    'linen': '#faf0e6', 'magenta': '#ff00ff', 'maroon': '#800000',
+    'mediumaquamarine': '#66cdaa', 'mediumblue': '#0000cd', 'mediumorchid': '#ba55d3',
+    'mediumpurple': '#9370db', 'mediumseagreen': '#3cb371', 'mediumslateblue': '#7b68ee',
+    'mediumspringgreen': '#00fa9a', 'mediumturquoise': '#48d1cc', 'mediumvioletred': '#c71585',
+    'midnightblue': '#191970', 'mintcream': '#f5fffa', 'mistyrose': '#ffe4e1',
+    'moccasin': '#ffe4b5', 'navajowhite': '#ffdead', 'navy': '#000080',
+    'oldlace': '#fdf5e6', 'olive': '#808000', 'olivedrab': '#6b8e23',
+    'orange': '#ffa500', 'orangered': '#ff4500', 'orchid': '#da70d6',
+    'palegoldenrod': '#eee8aa', 'palegreen': '#98fb98', 'paleturquoise': '#afeeee',
+    'palevioletred': '#db7093', 'papayawhip': '#ffefd5', 'peachpuff': '#ffdab9',
+    'peru': '#cd853f', 'pink': '#ffc0cb', 'plum': '#dda0dd',
+    'powderblue': '#b0e0e6', 'purple': '#800080', 'rebeccapurple': '#663399',
+    'red': '#ff0000', 'rosybrown': '#bc8f8f', 'royalblue': '#4169e1',
+    'saddlebrown': '#8b4513', 'salmon': '#fa8072', 'sandybrown': '#f4a460',
+    'seagreen': '#2e8b57', 'seashell': '#fff5ee', 'sienna': '#a0522d',
+    'silver': '#c0c0c0', 'skyblue': '#87ceeb', 'slateblue': '#6a5acd',
+    'slategray': '#708090', 'slategrey': '#708090', 'snow': '#fffafa',
+    'springgreen': '#00ff7f', 'steelblue': '#4682b4', 'tan': '#d2b48c',
+    'teal': '#008080', 'thistle': '#d8bfd8', 'tomato': '#ff6347',
+    'turquoise': '#40e0d0', 'violet': '#ee82ee', 'wheat': '#f5deb3',
+    'white': '#ffffff', 'whitesmoke': '#f5f5f5', 'yellow': '#ffff00',
+    'yellowgreen': '#9acd32', 'transparent': 'transparent', 'currentcolor': 'currentColor',
+}
+
+
+# Regex to parse CSS values with units
+_VALUE_UNIT_PATTERN = re.compile(r'^(-?\d+\.?\d*)(px|in|cm|mm|pt|pc|em|rem|%|vh|vw|vmin|vmax|ch|ex)?$', re.IGNORECASE)
+
+
+def _normalize_size_value(value, base_font_size=16.0, viewport_width=1024):
+    """Normalize a size value to pixels."""
+    if not value:
+        return value
     
-    This is an internal helper that returns only styles declared on the element itself
-    through stylesheets or inline style attribute.
-    """
+    value = value.strip().lower()
+    
+    match = _VALUE_UNIT_PATTERN.match(value)
+    if not match:
+        return value
+    
+    num_str, unit = match.groups()
+    try:
+        num = float(num_str)
+    except ValueError:
+        return value
+    
+    if unit is None or unit == 'px':
+        return num
+    
+    unit = unit.lower()
+    
+    # Absolute units
+    if unit in _UNIT_TO_PX:
+        return round(num * _UNIT_TO_PX[unit], 2)
+    
+    # Relative units
+    if unit == 'em' or unit == 'rem':
+        return round(num * base_font_size, 2)
+    
+    if unit == '%':
+        return value  # Context dependent
+    
+    if unit == 'vw':
+        return round(num * viewport_width / 100, 2)
+    
+    if unit == 'vh':
+        viewport_height = viewport_width * 9 / 16  # Assume 16:9
+        return round(num * viewport_height / 100, 2)
+    
+    if unit == 'vmin':
+        viewport_height = viewport_width * 9 / 16
+        return round(num * min(viewport_width, viewport_height) / 100, 2)
+    
+    if unit == 'vmax':
+        viewport_height = viewport_width * 9 / 16
+        return round(num * max(viewport_width, viewport_height) / 100, 2)
+    
+    if unit == 'ch':
+        return round(num * base_font_size * 0.5, 2)
+    
+    if unit == 'ex':
+        return round(num * base_font_size * 0.5, 2)
+    
+    return value
+
+
+def _normalize_font_weight(value):
+    """Normalize font-weight value to numeric."""
+    if not value:
+        return value
+    
+    value_lower = value.strip().lower()
+    
+    if value_lower in _FONT_WEIGHT_KEYWORDS:
+        return _FONT_WEIGHT_KEYWORDS[value_lower]
+    
+    try:
+        return int(float(value))
+    except ValueError:
+        return value
+
+
+def _normalize_color(value):
+    """Normalize color value to hex."""
+    if not value:
+        return value
+    
+    value_lower = value.strip().lower()
+    
+    if value_lower in _CSS_COLORS:
+        return _CSS_COLORS[value_lower]
+    
+    return value
+
+
+def _normalize_value(prop_name, prop_value, viewport_width=1024, base_font_size=16.0):
+    """Normalize a CSS property value based on property type."""
+    if not prop_value:
+        return prop_value
+    
+    color_props = {'color', 'background', 'background-color', 'border-color',
+                   'border-top-color', 'border-right-color', 'border-bottom-color',
+                   'border-left-color', 'outline-color', 'text-decoration-color',
+                   'fill', 'stroke'}
+    
+    if prop_name in color_props:
+        return _normalize_color(prop_value)
+    
+    if prop_name == 'font-weight':
+        return _normalize_font_weight(prop_value)
+    
+    size_props = {'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
+                  'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+                  'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+                  'top', 'right', 'bottom', 'left', 'font-size', 'line-height',
+                  'border-width', 'border-top-width', 'border-right-width',
+                  'border-bottom-width', 'border-left-width', 'border-radius',
+                  'gap', 'row-gap', 'column-gap', 'letter-spacing', 'word-spacing',
+                  'text-indent', 'outline-width'}
+    
+    if prop_name in size_props:
+        return _normalize_size_value(prop_value, base_font_size, viewport_width)
+    
+    return prop_value
+
+
+cdef dict _get_element_own_styles(LexborNode node):
+    """Get styles directly applied to an element (not inherited)."""
     cdef lxb_status_t status
     cdef lexbor_str_t *lxb_str
     cdef lxb_dom_element_t *element
@@ -89,30 +296,24 @@ cdef dict _get_element_own_styles(LexborNode node):
 
     element = <lxb_dom_element_t *>node.node
 
-    # Attach all matching styles from stylesheets to this element
     status = lxb_dom_element_style_attach_exists(element)
-    # We continue even if status is not OK - there might still be inline styles
 
-    # Check for inline style attribute and parse it
     style_attr = lxb_dom_element_attr_by_name(element, <lxb_char_t*>b"style", 5)
     if style_attr != NULL:
         style_value = lxb_dom_attr_value_noi(style_attr, &style_len)
         if style_value != NULL and style_len > 0:
             lxb_dom_element_style_parse(element, style_value, style_len)
 
-    # Create a string to hold the serialized styles
     lxb_str = lexbor_str_create()
     if lxb_str == NULL:
         return {}
 
-    # Serialize all element styles to a string
     status = lxb_dom_element_style_serialize_str(element, lxb_str, LXB_DOM_ELEMENT_STYLE_OPT_UNDEF)
 
     if status != LXB_STATUS_OK or lxb_str.data == NULL:
         lexbor_str_destroy(lxb_str, node.node.owner_document.text, True)
         return {}
 
-    # Decode the serialized styles
     try:
         styles_str = (<bytes>lxb_str.data[:lxb_str.length]).decode(_ENCODING)
     except:
@@ -121,7 +322,6 @@ cdef dict _get_element_own_styles(LexborNode node):
 
     lexbor_str_destroy(lxb_str, node.node.owner_document.text, True)
 
-    # Parse the CSS string into a dictionary
     result = {}
     if not styles_str:
         return result
@@ -138,7 +338,6 @@ cdef dict _get_element_own_styles(LexborNode node):
         prop_name = declaration[:colon_idx].strip()
         prop_value = declaration[colon_idx + 1:].strip()
 
-        # Remove !important suffix if present
         if prop_value.endswith('!important'):
             prop_value = prop_value[:-10].strip()
 
@@ -148,35 +347,22 @@ cdef dict _get_element_own_styles(LexborNode node):
     return result
 
 
-def _get_element_styles(LexborNode node):
-    """Get all computed styles for a node as a dictionary, including inherited styles.
-
-    This function retrieves all CSS declarations applied to the element,
-    including inherited properties from ancestor elements.
-
-    Inheritance follows CSS rules where certain properties (like color, font-*)
-    are inherited by default from parent elements.
-
-    Parameters
-    ----------
-    node : LexborNode
-        The node to get styles for.
-
-    Returns
-    -------
-    dict
-        A dictionary of CSS property names to their computed values.
-    """
+def _get_raw_styles(LexborNode node):
+    """Get raw CSS styles for a node (including inherited), no normalization."""
     if node.node == NULL:
         return {}
 
     if node.node.type != LXB_DOM_NODE_TYPE_ELEMENT:
         return {}
 
+    # Check cache
+    if node._raw_styles_cache is not None:
+        return node._raw_styles_cache.copy()
+
     # Initialize CSS on the parser if not already done
     node.parser._init_css()
 
-    # Collect ancestors from current node up to root (excluding document)
+    # Collect ancestors
     cdef list ancestors = []
     cdef lxb_dom_node_t *current = node.node.parent
     
@@ -187,38 +373,70 @@ def _get_element_styles(LexborNode node):
         ancestors.append(ancestor_node)
         current = current.parent
 
-    # Get own styles for the element
+    # Get own styles
     result = _get_element_own_styles(node)
 
-    # Process ancestors from root to closest parent to build inherited styles
-    # This way, closer ancestors override more distant ones
+    # Build inherited styles
     inherited = {}
     for ancestor in reversed(ancestors):
         ancestor_styles = _get_element_own_styles(ancestor)
         for prop_name, prop_value in ancestor_styles.items():
-            # Check if property is inheritable or explicitly set to 'inherit'
             if prop_name in _INHERITED_PROPERTIES:
                 inherited[prop_name] = prop_value
-            # Handle explicit 'inherit' keyword - property inherits from parent
-            elif prop_value == 'inherit':
-                # Already inherited, keep it
-                pass
 
-    # Merge: inherited styles are base, own styles override
-    # Handle explicit 'inherit' keyword
+    # Merge
     final_result = {}
     for prop_name, prop_value in result.items():
         if prop_value == 'inherit':
-            # Keep the inherited value if available
             if prop_name in inherited:
                 final_result[prop_name] = inherited[prop_name]
-            # else: No value to inherit, skip the property
         else:
             final_result[prop_name] = prop_value
 
-    # Add inherited properties that weren't overridden
     for prop_name, prop_value in inherited.items():
         if prop_name not in final_result:
             final_result[prop_name] = prop_value
 
+    # Cache
+    node._raw_styles_cache = final_result.copy()
+
     return final_result
+
+
+def _get_eval_styles(LexborNode node):
+    """Get normalized/evaluated CSS styles for a node."""
+    if node.node == NULL:
+        return {}
+
+    if node.node.type != LXB_DOM_NODE_TYPE_ELEMENT:
+        return {}
+
+    # Check cache
+    if node._eval_styles_cache is not None:
+        return node._eval_styles_cache.copy()
+
+    # Get raw styles first
+    raw_styles = _get_raw_styles(node)
+    
+    # Get viewport width from parser
+    viewport_width = node.parser._screen_size
+
+    # Get base font-size for em calculations
+    base_font_size = 16.0
+    font_size_val = raw_styles.get('font-size')
+    if font_size_val:
+        normalized_fs = _normalize_size_value(font_size_val, 16.0, viewport_width)
+        if isinstance(normalized_fs, (int, float)):
+            base_font_size = float(normalized_fs)
+    
+    # Normalize all values
+    normalized_result = {}
+    for prop_name, prop_value in raw_styles.items():
+        normalized_result[prop_name] = _normalize_value(
+            prop_name, prop_value, viewport_width, base_font_size
+        )
+
+    # Cache
+    node._eval_styles_cache = normalized_result.copy()
+
+    return normalized_result

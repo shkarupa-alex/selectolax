@@ -37,6 +37,8 @@ cdef class LexborNode:
         cdef LexborNode lxbnode = LexborNode.__new__(LexborNode)
         lxbnode.node = node
         lxbnode.parser = parser
+        lxbnode._raw_styles_cache = None
+        lxbnode._eval_styles_cache = None
         return lxbnode
 
     @property
@@ -1057,20 +1059,19 @@ cdef class LexborNode:
         return lxb_dom_node_is_empty(node)
 
     @property
-    def styles(self):
-        """Get computed CSS styles for this node.
+    def raw_styles(self):
+        """Get raw CSS styles for this node as strings.
 
         This property returns a dictionary of all CSS properties that apply to this node,
-        taking into account cascade order and specificity. The CSSOM is built lazily
-        on first access.
+        taking into account cascade order, specificity, and inheritance. The CSSOM is
+        built lazily on first access.
 
-        Inline styles (from the ``style`` attribute) and styles from ``<style>`` elements
-        are all considered during cascade resolution.
+        Values are returned as raw strings exactly as they appear in CSS.
 
         Returns
         -------
-        dict
-            A dictionary mapping CSS property names (str) to their computed values (str).
+        dict[str, str]
+            A dictionary mapping CSS property names to their string values.
             Returns an empty dictionary for non-element nodes.
 
         Examples
@@ -1079,18 +1080,49 @@ cdef class LexborNode:
         >>> html = '''
         ... <style>
         ...     .abc {background: black}
-        ...     div {background: white; width: 5pt; height: 200px !important}
+        ...     div {background: white; width: 5pt; height: 200px}
         ... </style>
-        ... <div style='padding: 10px;'>
-        ...     <div class="abc"></div>
-        ... </div>
+        ... <div class="abc"></div>
         ... '''
         >>> tree = LexborHTMLParser(html)
         >>> node = tree.css_first("div.abc")
-        >>> node.styles
+        >>> node.raw_styles
         {'background': 'black', 'width': '5pt', 'height': '200px'}
         """
-        return _get_element_styles(self)
+        return _get_raw_styles(self)
+
+    @property
+    def eval_styles(self):
+        """Get evaluated/normalized CSS styles for this node.
+
+        This property returns a dictionary of all CSS properties that apply to this node,
+        with values normalized:
+        - Sizes converted to pixels (e.g., '1in' -> 96.0, '12pt' -> 16.0)
+        - Viewport units (vw, vh) calculated using parser's screen_size
+        - Font-weight keywords converted to numbers ('bold' -> 700, 'normal' -> 400)
+        - Color keywords converted to hex ('red' -> '#ff0000')
+
+        Returns
+        -------
+        dict[str, str | int | float]
+            A dictionary mapping CSS property names to their normalized values.
+            Returns an empty dictionary for non-element nodes.
+
+        Examples
+        --------
+
+        >>> html = '''
+        ... <style>
+        ...     div {color: red; font-weight: bold; width: 1in}
+        ... </style>
+        ... <div></div>
+        ... '''
+        >>> tree = LexborHTMLParser(html)
+        >>> node = tree.css_first("div")
+        >>> node.eval_styles
+        {'color': '#ff0000', 'font-weight': 700, 'width': 96.0}
+        """
+        return _get_eval_styles(self)
 
 
 @cython.internal
